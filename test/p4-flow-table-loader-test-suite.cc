@@ -265,12 +265,14 @@ class FlowTableValidKeyTestCase : public TestCase
 /**
  * \ingroup p4sim-tests
  * A file with a command that the loader does not run, or with a value at
- * which the CLI ends (an IPv4 byte above 255), goes to the CLI as a whole,
- * with a warning that names the command: the switch is the same as with
- * FlowTableLoader Cli, also where the CLI stops and skips the rest. So does a
- * queue command for the pipeline core, which has no egress queues: the CLI's
- * calls change nothing there. The warning comes once per command in a process,
- * so no other test of this suite may fall back on these three commands.
+ * which the CLI ends (an IPv4 byte above 255, a table_modify without action
+ * data, a node handle that is no number, an indirect entry with a key field
+ * too few), goes to the CLI as a whole, with a warning that names the command:
+ * the switch is the same as with FlowTableLoader Cli, also where the CLI stops
+ * and skips the rest. So does a queue command for the pipeline core, which has
+ * no egress queues: the CLI's calls change nothing there. The warning comes
+ * once per command in a process, so no other test of this suite may fall back
+ * on these commands.
  */
 class FlowTableFallbackTestCase : public TestCase
 {
@@ -287,16 +289,31 @@ class FlowTableFallbackTestCase : public TestCase
         std::string json = CreateDataDirFilename("p4src/flow_table/flow_table_v1model.json");
         // (the command, P4SwitchArch, the flow table)
         const std::vector<std::tuple<std::string, uint32_t, std::string>> cases = {
-            {"counter_reset",
+            {"table_num_entries",
              P4SWITCH_ARCH_V1MODEL,
              "table_add t_lpm forward 10.0.0.0/8 => 1\n"
-             "counter_reset MyIngress.frames\n"
+             "table_num_entries MyIngress.t_lpm\n"
              "table_add t_lpm forward 10.1.0.0/16 => 2\n"},
             {"table_add",
              P4SWITCH_ARCH_V1MODEL,
              "table_add t_lpm forward 10.0.0.0/8 => 1\n"
              "table_add t_lpm forward 300.0.0.0/8 => 2\n"
              "table_add t_lpm forward 10.1.0.0/16 => 3\n"},
+            {"table_modify",
+             P4SWITCH_ARCH_V1MODEL,
+             "table_add t_lpm forward 10.0.0.0/8 => 1\n"
+             "table_modify t_lpm drop 0\n"
+             "table_add t_lpm forward 10.1.0.0/16 => 2\n"},
+            {"mc_node_destroy",
+             P4SWITCH_ARCH_V1MODEL,
+             "mc_node_create 0 1\n"
+             "mc_node_destroy x\n"
+             "mc_node_create 1 2\n"},
+            {"table_indirect_add",
+             P4SWITCH_ARCH_V1MODEL,
+             "act_prof_create_member members forward 1\n"
+             "table_indirect_add t_indirect => 0 5\n"
+             "act_prof_create_member members forward 2\n"},
             // Each of the six queue calls of the "simple_switch" service
             {"set_queue_depth",
              P4SWITCH_ARCH_PIPELINE,
@@ -337,10 +354,59 @@ class FlowTableFallbackTestCase : public TestCase
 
 /**
  * \ingroup p4sim-tests
+ * mc_node_destroy of a node whose group mc_mgrp_destroy removed: BMv2 throws,
+ * the Thrift call fails and the CLI ends there, skipping the rest of the file.
+ * The loader cannot see this when it parses the file; it ends at the same line,
+ * with the same message, so the switch is the same as with the CLI.
+ */
+class FlowTableCliEndsTestCase : public TestCase
+{
+  public:
+    FlowTableCliEndsTestCase()
+        : TestCase("v1model: a node of a destroyed group ends the file, as in the CLI")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        std::string json = CreateDataDirFilename("p4src/flow_table/flow_table_v1model.json");
+        std::string flowTable = CreateTempDirFilename("flowtable_node_of_destroyed_group.txt");
+        WriteFile(flowTable,
+                  "mc_mgrp_create 1\n"
+                  "mc_node_create 0 1\n"
+                  "mc_node_associate 1 0\n"
+                  "mc_mgrp_destroy 1\n"
+                  "mc_node_destroy 0\n"
+                  "mc_node_create 1 2\n"
+                  "table_add t_lpm forward 10.0.0.0/8 => 1\n");
+        Loaded cli = Load(P4SWITCH_ARCH_V1MODEL, json, flowTable, "Cli");
+        Loaded process = Load(P4SWITCH_ARCH_V1MODEL, json, flowTable, "Auto");
+        NS_TEST_EXPECT_MSG_EQ(process.thrift, false, "The file went to the CLI");
+        NS_TEST_EXPECT_MSG_NE(process.errors.find(":5: mc_node_destroy 0"),
+                              std::string::npos,
+                              "No error at line 5: " << process.errors);
+        NS_TEST_EXPECT_MSG_EQ(cli.dump.find("entry 0"),
+                              std::string::npos,
+                              "The CLI ran the rest of the file:\n"
+                                  << cli.dump << cli.errors);
+        NS_TEST_EXPECT_MSG_EQ(FirstDifference(cli.dump, process.dump), "", "The switches differ");
+        NS_TEST_EXPECT_MSG_EQ(FirstDifference(cli.errors, process.errors), "", "The errors differ");
+    }
+
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
  * reset_state (P4RuntimeApi::ResetState()) clears what a flow table set, also
- * the multicast groups, nodes and LAGs of the packet replication engine: the
- * switch is then the same as one without a flow table. Mirroring sessions
- * stay, as in simple_switch.
+ * the multicast groups, nodes and LAGs of the packet replication engine and
+ * the members and groups of action profiles: the switch is then the same as
+ * one without a flow table. Mirroring sessions stay, as in simple_switch.
  */
 class FlowTableResetTestCase : public TestCase
 {
@@ -384,6 +450,23 @@ class FlowTableResetTestCase : public TestCase
                             WithoutLines(fresh.dump, "mirroring ")),
             "",
             "After reset_state the switch differs from one without a flow table");
+
+        // BMv2 keeps the handles of the selector groups through reset_state, so
+        // a new group got a handle that BMv2 no longer held; P4SwitchCore
+        // deletes the groups first, and the handles start again from 0
+        bm::RuntimeInterface::grp_hdl_t again = 99;
+        bm::RuntimeInterface::grp_hdl_t first = 99;
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(
+                loaded.sw->GetCore()->mt_act_prof_create_group(0, "MyIngress.groups", &again)),
+            static_cast<int>(bm::MatchErrorCode::SUCCESS),
+            "No group after reset_state");
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(
+                fresh.sw->GetCore()->mt_act_prof_create_group(0, "MyIngress.groups", &first)),
+            static_cast<int>(bm::MatchErrorCode::SUCCESS),
+            "No group on the fresh switch");
+        NS_TEST_EXPECT_MSG_EQ(again, first, "reset_state kept the handles of selector groups");
     }
 
     void DoTeardown() override
@@ -435,6 +518,7 @@ class P4FlowTableLoaderTestSuite : public TestSuite
                     P4SIM_TEST_QUICK);
         AddTestCase(new FlowTableValidKeyTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new FlowTableFallbackTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new FlowTableCliEndsTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new FlowTableResetTestCase("v1model: reset_state", P4SWITCH_ARCH_V1MODEL),
                     P4SIM_TEST_QUICK);
         AddTestCase(new FlowTableResetTestCase("pipeline core: reset_state, also of the "

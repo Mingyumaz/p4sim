@@ -98,12 +98,23 @@ process (`P4FlowTableLoader`), as the CLI would: the same names (also unique
 suffixes such as `ipv4_lpm` for `MyIngress.ipv4_lpm`), the same values (decimal,
 `0x` hex, IPv4, IPv6 and MAC addresses by field width, `lpm` `value/length`,
 `ternary` `value&&&mask`, `range` `low->high`, the priority last for ternary and
-range tables), the same BMv2 calls in the same order (so `mc_node_create` gives
-the handles that later `mc_node_associate` lines use) and the same error
-messages. It runs `table_add`, `table_set_default`, `table_set_timeout`,
-`mc_mgrp_create`, `mc_node_create`, `mc_node_associate`, `mc_set_lag_membership`,
-`meter_set_rates`, `meter_array_set_rates`, `counter_write`, `register_write` and
-the mirroring and queue commands above. A file with any other command, or with
+range tables), the same BMv2 calls in the same order (so `mc_node_create`,
+`act_prof_create_member` and `act_prof_create_group` give the handles that later
+lines use) and the same error messages. It runs the table commands
+(`table_add`, `table_set_default`, `table_set_timeout`, `table_modify`,
+`table_delete`, `table_clear`, `table_reset_default`), those of action profiles
+and selectors (`act_prof_create_member`, `act_prof_modify_member`,
+`act_prof_delete_member`, `act_prof_create_group`, `act_prof_delete_group`,
+`act_prof_add_member_to_group`, `act_prof_remove_member_from_group`) and of
+indirect tables (`table_indirect_add`, `table_indirect_add_with_group`,
+`table_indirect_delete`, `table_indirect_set_default`,
+`table_indirect_set_default_with_group`, `table_indirect_reset_default`),
+`meter_set_rates`, `meter_array_set_rates`, `counter_write`, `counter_reset`,
+`register_write`, `register_reset`, on v1model, PSA and the pipeline core those
+of the packet replication engine (`mc_mgrp_create`, `mc_mgrp_destroy`,
+`mc_node_create`, `mc_node_update`, `mc_node_associate`, `mc_node_dissociate`,
+`mc_node_destroy`, `mc_set_lag_membership`), and the mirroring and queue
+commands above. A file with any other command, or with
 a value at which the CLI itself would stop (an IPv4 byte above 255, for
 example), runs in the CLI as a whole, with a warning on stderr that names the
 command (once per command while the program runs). `Cli` always runs the CLI,

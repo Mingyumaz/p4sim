@@ -146,11 +146,12 @@ Measured in [performance.md](performance.md) (November 2026); the shares are of
 the run time in the default build.
 
 - **Flow-table commands that only the CLI runs.** The flow table runs in the
-  process (`P4FlowTableLoader`), but a file with another command (action
-  profiles and indirect tables, `table_modify`, `table_delete`,
-  `counter_reset`, `mc_node_update`, the PRE commands of PNA, ...) still starts
-  the Python CLI for the whole file, at about 85 ms per switch. Add them to the
-  loader, with cases in `p4-flow-table-loader`, when a flow table needs them.
+  process (`P4FlowTableLoader`), but a file with another command (the ones that
+  only print, such as `table_dump` or `counter_read`, `reset_state`, the
+  deprecated `table_indirect_*_member` forms, the PRE commands of PNA, which
+  `bm_CLI` cannot run either) still starts the Python CLI for the whole file, at
+  about 85 ms per switch. Add them to the loader, with cases in
+  `p4-flow-table-loader`, when a flow table needs them.
 - **The time per hop grows with the network**: the instructions per hop stay the
   same, but from k=4 to k=8 the cycles per hop double (77,000 to 151,000), as the
   state of 80 BMv2 switches no longer fits in the caches. Fewer allocations per

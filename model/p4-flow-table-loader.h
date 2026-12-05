@@ -43,19 +43,34 @@ class P4SwitchCore;
  * parse_param() does (decimal, 0x hex, IPv4, IPv6 and MAC addresses by field
  * width; lpm value/length, ternary value&&&mask, range lo->hi, the priority
  * of ternary and range tables). It then makes the BMv2 calls that the CLI's
- * Thrift calls make, in the same order, so handles (mc_node_create, table
- * entries) get the same numbers. A command that the CLI rejects gets the CLI's
- * message.
+ * Thrift calls make, in the same order, so handles (table entries, members and
+ * groups of action profiles, multicast nodes) get the same numbers. A command
+ * that the CLI rejects gets the CLI's message.
  *
- * Commands: table_add, table_set_default, table_set_timeout, mc_mgrp_create,
- * mc_node_create, mc_node_associate, mc_set_lag_membership, meter_set_rates,
- * meter_array_set_rates, counter_write, register_write, on v1model, PSA and
- * the pipeline core mirroring_add and mirroring_add_mc, on v1model and PSA
- * set_queue_depth and set_queue_rate, on v1model and the pipeline core
- * mirroring_delete. Parse() reads the whole file first: if a line
- * holds another command, or anything that the CLI would not survive (it stops
- * there and skips the rest of the file), Parse() names it and the caller runs
- * the whole file in the CLI instead, so that nothing changes.
+ * Commands:
+ * - tables: table_add, table_set_default, table_set_timeout, table_modify,
+ *   table_delete, table_clear, table_reset_default;
+ * - action profiles and selectors: act_prof_create_member,
+ *   act_prof_modify_member, act_prof_delete_member, act_prof_create_group,
+ *   act_prof_delete_group, act_prof_add_member_to_group,
+ *   act_prof_remove_member_from_group;
+ * - indirect tables: table_indirect_add, table_indirect_add_with_group,
+ *   table_indirect_delete, table_indirect_set_default,
+ *   table_indirect_set_default_with_group, table_indirect_reset_default;
+ * - meters, counters and registers: meter_set_rates, meter_array_set_rates,
+ *   counter_write, counter_reset, register_write, register_reset;
+ * - on v1model, PSA and the pipeline core, the packet replication engine:
+ *   mc_mgrp_create, mc_mgrp_destroy, mc_node_create, mc_node_update,
+ *   mc_node_associate, mc_node_dissociate, mc_node_destroy,
+ *   mc_set_lag_membership; and mirroring_add, mirroring_add_mc;
+ * - on v1model and PSA set_queue_depth and set_queue_rate, on v1model and the
+ *   pipeline core mirroring_delete.
+ *
+ * Parse() reads the whole file first: if a line holds another command (such
+ * as the ones that only print, reset_state, or the multicast commands of PNA,
+ * which bm_CLI cannot run either), or anything that the CLI would not survive
+ * (it stops there and skips the rest of the file), Parse() names it and the
+ * caller runs the whole file in the CLI instead, so that nothing changes.
  */
 class P4FlowTableLoader
 {
@@ -117,7 +132,10 @@ class P4FlowTableLoader
     std::string Parse(const std::vector<Line>& lines, std::string* command = nullptr);
 
     /**
-     * @brief Run the parsed commands on a switch, in their order
+     * @brief Run the parsed commands on a switch, in their order. Where the
+     *        CLI would end (mc_node_destroy of a node whose group
+     *        mc_mgrp_destroy removed: BMv2 throws), Apply() ends too, with the
+     *        message that P4SwitchCore prints for the CLI.
      * @param core the switch, of the target given to the constructor
      * @param report called for each command that fails
      * @return whether a command failed

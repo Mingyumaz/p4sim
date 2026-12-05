@@ -22,3 +22,14 @@ set_queue_depth 8 2
 set_queue_rate 100
 set_queue_rate 50 2
 set_queue_rate 25 1 99
+table_modify mac_port to_port 0 => 4
+table_modify mac_port drop 1 =>
+table_delete mac_port 2
+table_delete mac_port 2
+mc_node_update 1 0 | 1
+mc_mgrp_create 2
+mc_node_create 4 0
+mc_node_associate 2 2
+mc_node_dissociate 2 2
+mc_node_destroy 2
+mc_mgrp_destroy 2

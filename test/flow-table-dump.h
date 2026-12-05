@@ -80,6 +80,18 @@ Action(const bm::ActionFn* action, const bm::ActionData& data)
     return out.str();
 }
 
+/// The direct counter of a table entry, or the error code
+inline std::string
+Counters(P4SwitchCore& core, const std::string& table, bm::entry_handle_t handle)
+{
+    bm::MatchTableAbstract::counter_value_t bytes = 0;
+    bm::MatchTableAbstract::counter_value_t packets = 0;
+    auto rc = core.mt_read_counters(0, table, handle, &bytes, &packets);
+    std::ostringstream out;
+    out << " counters " << static_cast<int>(rc) << ":" << bytes << ":" << packets;
+    return out.str();
+}
+
 /// The size of an extern from its attribute (e.g. n_meters "0x00000004")
 inline size_t
 ExternSize(const Json::Value& instance, const std::string& attribute)
@@ -96,8 +108,9 @@ ExternSize(const Json::Value& instance, const std::string& attribute)
 }
 
 /**
- * Table entries (key, priority, timeout, action and data, direct counter and
- * meter), default entries, multicast groups and nodes, mirroring sessions,
+ * Table entries (key, priority, timeout, action and data or member and group,
+ * direct counter and meter), default entries, the members and groups of action
+ * profiles, multicast groups and nodes, mirroring sessions,
  * egress queue depths and rates (ports 0 to 15), registers, counter and meter
  * arrays (PSA: also the Counter and Meter externs) of \p core
  */
@@ -129,13 +142,9 @@ DumpSwitch(P4SwitchCore& core)
                 {
                     out << "  entry " << e.handle << " priority " << e.priority << " timeout "
                         << e.timeout_ms << " key" << Key(e.match_key)
-                        << Action(e.action_fn, e.action_data);
-                    bm::MatchTableAbstract::counter_value_t bytes = 0;
-                    bm::MatchTableAbstract::counter_value_t packets = 0;
-                    auto rc = core.mt_read_counters(0, name, e.handle, &bytes, &packets);
-                    out << " counters " << static_cast<int>(rc) << ":" << bytes << ":" << packets;
+                        << Action(e.action_fn, e.action_data) << Counters(core, name, e.handle);
                     std::vector<bm::Meter::rate_config_t> rates;
-                    rc = core.mt_get_meter_rates(0, name, e.handle, &rates);
+                    auto rc = core.mt_get_meter_rates(0, name, e.handle, &rates);
                     out << " meter " << static_cast<int>(rc) << Rates(rates) << "\n";
                 }
                 bm::MatchTable::Entry entry;
@@ -149,19 +158,71 @@ DumpSwitch(P4SwitchCore& core)
             }
             else if (t["type"].asString() == "indirect")
             {
-                for (const auto& e : core.mt_indirect_get_entries(0, name))
+                auto entries = core.mt_indirect_get_entries(0, name);
+                std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+                    return a.handle < b.handle;
+                });
+                for (const auto& e : entries)
                 {
-                    out << "  entry " << e.handle << " priority " << e.priority << " key"
-                        << Key(e.match_key) << " member " << e.mbr << "\n";
+                    out << "  entry " << e.handle << " priority " << e.priority << " timeout "
+                        << e.timeout_ms << " key" << Key(e.match_key) << " member " << e.mbr
+                        << Counters(core, name, e.handle) << "\n";
                 }
+                bm::MatchTableIndirect::Entry entry{};
+                auto rc = core.mt_indirect_get_default_entry(0, name, &entry);
+                out << "  default " << static_cast<int>(rc);
+                if (rc == bm::MatchErrorCode::SUCCESS)
+                {
+                    out << " member " << entry.mbr;
+                }
+                out << "\n";
             }
             else
             {
-                for (const auto& e : core.mt_indirect_ws_get_entries(0, name))
+                auto entries = core.mt_indirect_ws_get_entries(0, name);
+                std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+                    return a.handle < b.handle;
+                });
+                for (const auto& e : entries)
                 {
-                    out << "  entry " << e.handle << " priority " << e.priority << " key"
-                        << Key(e.match_key) << "\n";
+                    out << "  entry " << e.handle << " priority " << e.priority << " timeout "
+                        << e.timeout_ms << " key" << Key(e.match_key) << " member " << e.mbr
+                        << " group " << e.grp << Counters(core, name, e.handle) << "\n";
                 }
+                bm::MatchTableIndirectWS::Entry entry{};
+                auto rc = core.mt_indirect_ws_get_default_entry(0, name, &entry);
+                out << "  default " << static_cast<int>(rc);
+                if (rc == bm::MatchErrorCode::SUCCESS)
+                {
+                    out << " member " << entry.mbr << " group " << entry.grp;
+                }
+                out << "\n";
+            }
+        }
+        for (const Json::Value& p : pipeline["action_profiles"])
+        {
+            const std::string name = p["name"].asString();
+            out << "action profile " << name << "\n";
+            auto members = core.mt_act_prof_get_members(0, name);
+            std::sort(members.begin(), members.end(), [](const auto& a, const auto& b) {
+                return a.mbr < b.mbr;
+            });
+            for (const auto& m : members)
+            {
+                out << "  member " << m.mbr << Action(m.action_fn, m.action_data) << "\n";
+            }
+            auto groups = core.mt_act_prof_get_groups(0, name);
+            std::sort(groups.begin(), groups.end(), [](const auto& a, const auto& b) {
+                return a.grp < b.grp;
+            });
+            for (const auto& g : groups)
+            {
+                out << "  group " << g.grp << " members";
+                for (auto m : g.mbr_handles)
+                {
+                    out << " " << m;
+                }
+                out << "\n";
             }
         }
     }

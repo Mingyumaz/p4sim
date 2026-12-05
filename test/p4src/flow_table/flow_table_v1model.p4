@@ -6,8 +6,10 @@
 // a header's validity) on fields of 1, 9, 12, 16, 32, 48, 72 and 128 bits,
 // actions with parameters of these widths, a table with entry timeouts, a
 // keyless table, a constant default action, a direct counter and a direct
-// meter, counter, meter and register arrays, and a table and an action whose
-// short names two controls share. It is not meant to forward anything useful.
+// meter, counter, meter and register arrays, a table and an action whose
+// short names two controls share, and two indirect tables: one with an action
+// profile (and a direct counter), one with an action selector. It is not meant
+// to forward anything useful.
 
 #include <core.p4>
 #include <v1model.p4>
@@ -97,6 +99,9 @@ control MyIngress(inout headers_t hdr, inout metadata_t meta,
     register<bit<64>>(2) reg64;
     direct_counter(CounterType.packets_and_bytes) hits;
     direct_meter<bit<32>>(MeterType.packets) policer;
+    direct_counter(CounterType.packets) member_hits;
+    action_profile(32w16) members;
+    action_selector(HashAlgorithm.crc16, 32w16, 32w14) groups;
 
     action drop() {
         mark_to_drop(sm);
@@ -192,6 +197,21 @@ control MyIngress(inout headers_t hdr, inout metadata_t meta,
         key = { hdr.ethernet.etherType: exact; }
         actions = { forward; }
     }
+    table t_indirect {
+        key = { hdr.ipv4.dstAddr: ternary; }
+        actions = { forward; drop; noop; }
+        implementation = members;
+        counters = member_hits;
+    }
+    table t_selector {
+        key = {
+            hdr.ethernet.dstAddr: exact;
+            hdr.ipv4.srcAddr: selector;
+            hdr.ipv4.dstAddr: selector;
+        }
+        actions = { forward; drop; }
+        implementation = groups;
+    }
 
     apply {
         t_exact.apply();
@@ -204,6 +224,8 @@ control MyIngress(inout headers_t hdr, inout metadata_t meta,
         t_counted.apply();
         t_policed.apply();
         t_dup.apply();
+        t_indirect.apply();
+        t_selector.apply();
         frames.count(0);
         limiter.execute_meter(0, meta.color);
         byte_limiter.execute_meter(0, meta.color);

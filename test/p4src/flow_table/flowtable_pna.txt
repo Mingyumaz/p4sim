@@ -5,3 +5,8 @@ table_set_default mac_port to_port 2
 table_add mac_port to_port 00:00:00:00:00:01 => 1
 table_add mac_port nosuch 00:00:00:00:00:03 => 1
 table_add mac_port to_port 00:00:00:00:00:04
+table_add mac_port to_port 00:00:00:00:00:05 => 5
+table_modify mac_port to_port 0 => 3
+table_delete mac_port 1
+table_delete mac_port 1
+table_reset_default mac_port
