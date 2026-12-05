@@ -213,6 +213,17 @@ P4CorePsa::ScheduleEgressIfNeeded(uint32_t port)
 }
 
 void
+P4CorePsa::QueuesChanged(uint32_t port)
+{
+    // A port without packets has no next one; others may have a pending
+    // dequeue at the time the scheduler gave before
+    if (m_queueScheduler->GetSize(port) > 0)
+    {
+        ScheduleEgressIfNeeded(port);
+    }
+}
+
+void
 P4CorePsa::EventDrivenEgressDequeue(uint32_t port)
 {
     NS_LOG_FUNCTION(this << port);

@@ -1,0 +1,6 @@
+table_add MyIngress.ipv4_route MyIngress.forward 10.1.1.1 => 0
+table_add MyIngress.ipv4_route MyIngress.forward 10.1.1.2 => 1
+table_add MyIngress.ipv4_route MyIngress.forward 10.1.1.3 => 2
+# Flow 0 (host 0) is guaranteed 40 Mbps, flow 1 (host 1) 20 Mbps; bursts of 3000 bytes
+table_add MyIngress.flow_min_rate MyIngress.set_flow 10.1.1.1 => 0 40000000 3000
+table_add MyIngress.flow_min_rate MyIngress.set_flow 10.1.1.2 => 1 20000000 3000

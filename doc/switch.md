@@ -164,7 +164,11 @@ cannot read or write it.
 The scheduler's own settings are attributes of its `TypeId`. A scheduler other
 than the default works with v1model and PSA switches, not with the PNA NIC,
 `EnableVoqFabric` or a target profile without queues; the switch stops with a
-message otherwise.
+message otherwise. A scheduler whose settings change during the simulation
+calls `Wake(port)`, and the switch asks it again when the port's next packet
+may leave. When the switch is destroyed it disposes its scheduler, which frees
+its packets: a scheduler kept with `GetQueueScheduler()` still gives its
+counters (`GetDrops()`), but holds no packet.
 
 ### PIFOs: programmable scheduling
 
@@ -290,6 +294,27 @@ p4.SetDeviceAttribute("QueueScheduler",
   its bucket lets them go; a limit keeps it from filling `QueueBufferSize`,
   which all classes of the port share. Each port's tree has its own buckets and
   limits.
+- Per port and at run time: by default every port's tree gets the same buckets
+  and limits. A port before the node, `2/a:50Mbps` or `2/a:8`, gives the node at
+  that port its own, in place of the one for all ports (in any order:
+  `NodeRates=a:30Mbps,2/a:50Mbps`). During the simulation, the scheduler's
+  functions change them:
+
+  ```cpp
+  Ptr<P4PifoTreeScheduler> tree = DynamicCast<P4PifoTreeScheduler>(
+      sw->GetV1ModelCore()->GetQueueScheduler());
+  tree->SetNodeRate(2, "a", DataRate("50Mbps"), 3000); // port 2; burst 3000 bytes
+  tree->SetNodeRate("b", DataRate("10Mbps"));          // every port, later ones too
+  tree->SetNodeLimit(2, "a", 16);                      // 0: no limit
+  tree->GetNodeRate(2, "a");                           // {50Mbps, 3000}
+  ```
+
+  A node's setting for every port replaces those for single ports; rate 0
+  removes the bucket. A new rate holds at once: the bucket keeps the bits that
+  it lacks and fills at the new rate, the references that passed it and still
+  wait pass it again at the new rate, and the switch looks again when the
+  port's next packet may leave. A lower limit drops no packet that is queued,
+  only those that arrive.
 - A packet goes up the tree one level at a time: once its element has entered
   a node, the element of the level above waits for its time from the program,
   then for the bucket of the node below, and enters the parent. So a bucket sees
@@ -354,6 +379,10 @@ its share in the class. [`p4-pifo-shaping`](examples.md) gives a class strict
 priority with a rate limit, the token bucket of its node: while another class
 sends, the shaped one gets its limit and the other the rest; alone, it still
 gets only its limit. Its P4 program only classifies.
+[`p4-pifo-minrate`](examples.md) guarantees each flow a minimum rate with one
+PIFO and no shaping, as in [1]: the ingress keeps a token bucket per flow
+(registers) and gives a packet rank 0 while its flow is within its rate, else
+rank 1; what is left of the port goes to the packets above their rates.
 
 PIFO trees come from the hardware design of the PIFO paper [1] and later
 hardware, such as BMW-Tree [5], and NIC schedulers such as Loom [6]. The traffic

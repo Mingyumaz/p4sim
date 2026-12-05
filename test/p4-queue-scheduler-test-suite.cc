@@ -44,7 +44,11 @@
  * - Token buckets and limits (NodeRates, NodeLimits): PifoTree by hand and
  *   against a plain reference with buckets and limits; in the switch, frames
  *   leave at the rate of their bytes, a burst at once, limits drop and count,
- *   and the root's rate shapes the port.
+ *   and the root's rate shapes the port. A rate set while references wait
+ *   reaches them. Buckets and limits per port and set at run time, on the
+ *   scheduler alone; in the switch, a rate set during the simulation reaches
+ *   the waiting frames at once.
+ * - A scheduler kept after its switch is destroyed holds no packet.
  * - PSA (program p4src/pifo/fields_psa): P4PifoScheduler and a PIFO tree whose
  *   root has a rate send by rank, the tree at the rate of the frames' bytes.
  */
@@ -68,6 +72,7 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <tuple>
@@ -2396,6 +2401,11 @@ class PifoTreeShapingSchedulerTestCase : public TestCase
  * - With a burst at the root, the root's time depends on the next item: one
  *   that enters its leaf at 101, while its reference waits until 10000, is
  *   the next item then and passes at once, so NextDequeueTime() gives 101.
+ * - A rate set at 50 while a's references wait for 100, 200 and 300: the
+ *   bucket keeps the 50 bytes that it lacks and the references pass it again.
+ *   At two bytes per ns they leave at 75, 125 and 175, at half a byte at 150,
+ *   350 and 550, without a rate at 50. The root's rate takes effect at its
+ *   next item.
  */
 class PifoTreeRateTestCase : public TestCase
 {
@@ -2553,6 +2563,39 @@ class PifoTreeRateTestCase : public TestCase
         NS_TEST_EXPECT_MSG_EQ(PopAt(head, {101, 9999, 10000}),
                               "3@101 2@10000 ",
                               "3 passes at once; 2 then waits for 3's reference");
+
+        // A rate set while items wait: at 50, 1 left (its last 50 bytes are
+        // still owed) and the references of 2 to 4 wait until 100, 200, 300
+        auto changed = [&ab, a, byte](uint64_t newRate) {
+            auto t = std::make_unique<PifoTree<int>>(ab, 10);
+            t->SetRate(a, byte, 0);
+            PushItems(*t, 0, 1, 4, 0);
+            PopAt(*t, {0});
+            t->SetRate(a, newRate, 0, 50);
+            return t;
+        };
+        std::unique_ptr<PifoTree<int>> faster = changed(2 * byte);
+        NS_TEST_EXPECT_MSG_EQ(faster->CheckInvariant(&why), true, why);
+        NS_TEST_EXPECT_MSG_EQ(faster->NextDequeueTime(50), 75, "Faster: the 50 bytes owed");
+        NS_TEST_EXPECT_MSG_EQ(PopAt(*faster, {74, 75, 125, 175}),
+                              "2@75 3@125 4@175 ",
+                              "Faster: the waiting references pass again, at the new rate");
+        std::unique_ptr<PifoTree<int>> slower = changed(byte / 2);
+        NS_TEST_EXPECT_MSG_EQ(PopAt(*slower, {100, 150, 350, 550}),
+                              "2@150 3@350 4@550 ",
+                              "Slower: the waiting references wait longer");
+        std::unique_ptr<PifoTree<int>> removed = changed(0);
+        NS_TEST_EXPECT_MSG_EQ(removed->CheckInvariant(&why), true, why);
+        NS_TEST_EXPECT_MSG_EQ(PopAt(*removed, {50}),
+                              "2@50 3@50 4@50 ",
+                              "No rate: the waiting references enter at once");
+        PifoTree<int> root(ab, 10);
+        root.SetRate(0, byte, 0);
+        PushItems(root, 0, 1, 3, 0);
+        PopAt(root, {0});
+        root.SetRate(0, 2 * byte, 0, 50);
+        NS_TEST_EXPECT_MSG_EQ(root.NextDequeueTime(50), 75, "The root: the 50 bytes owed");
+        NS_TEST_EXPECT_MSG_EQ(PopAt(root, {75, 124, 125}), "2@75 3@125 ", "The root: new rate");
     }
 };
 
@@ -2886,6 +2929,216 @@ class PifoTreeRateSchedulerTestCase : public TestCase
     }
 };
 
+/// Records a port that a scheduler wakes
+void
+RecordWake(std::vector<uint32_t>* ports, uint32_t port)
+{
+    ports->push_back(port);
+}
+
+/**
+ * \ingroup p4sim-tests
+ * P4PifoTreeScheduler alone (Tree root(a,b), packets of 100 bytes, no switch):
+ * - NodeRates and NodeLimits for all ports and for single ports ("2/a:..."),
+ *   which win over those for all ports, in any order: read back before and
+ *   after the ports have their trees; port 1's limit of 2 for a drops the
+ *   third packet there, port 2 takes it.
+ * - SetNodeRate() and SetNodeLimit() for a port change only that port, also
+ *   one without a tree yet; for a node, every port and later ones, replacing
+ *   the settings for single ports; 0 removes them. A rate wakes the ports with
+ *   a tree (in their order), a limit none.
+ * - Dispose() frees the packets and keeps the drops; then nothing is woken.
+ */
+class PifoTreeNodeSettingsTestCase : public TestCase
+{
+  public:
+    PifoTreeNodeSettingsTestCase()
+        : TestCase("PIFO tree buckets and limits per port and at run time")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        Ptr<P4PifoTreeScheduler> s = CreateObject<P4PifoTreeScheduler>();
+        s->SetAttribute("Tree", StringValue("root(a,b)"));
+        s->SetAttribute("NodeRates", StringValue("2/a:50Mbps, a:30Mbps:3000, 2/b:5Mbps"));
+        s->SetAttribute("NodeLimits", StringValue("a:32,1/a:2"));
+        s->Configure(7, 64, 8);
+        std::vector<uint32_t> woken;
+        s->SetWakeCallback(MakeBoundCallback(&RecordWake, &woken));
+        auto rate = [&s](uint32_t port, const std::string& node) {
+            std::pair<DataRate, uint64_t> r = s->GetNodeRate(port, node);
+            return std::to_string(r.first.GetBitRate()) + ":" + std::to_string(r.second);
+        };
+        for (const char* when : {"before the trees", "with the trees"})
+        {
+            NS_TEST_EXPECT_MSG_EQ(rate(1, "a"), "30000000:3000", "Port 1, a, " << when);
+            NS_TEST_EXPECT_MSG_EQ(rate(2, "a"), "50000000:0", "Port 2, a, " << when);
+            NS_TEST_EXPECT_MSG_EQ(rate(1, "b"), "0:0", "Port 1, b, " << when);
+            NS_TEST_EXPECT_MSG_EQ(rate(2, "b"), "5000000:0", "Port 2, b, " << when);
+            NS_TEST_EXPECT_MSG_EQ(s->GetNodeLimit(1, "a"), 2, "Port 1's limit, " << when);
+            NS_TEST_EXPECT_MSG_EQ(s->GetNodeLimit(2, "a"), 32, "Port 2's limit, " << when);
+            NS_TEST_EXPECT_MSG_EQ(s->GetNodeLimit(2, "b"), 0, "No limit, " << when);
+            if (std::string(when) == "with the trees")
+            {
+                break;
+            }
+            P4QueueMetadata meta; // leaf a, ranks 0
+            meta.bytes = 100;
+            for (uint32_t port : {1, 2})
+            {
+                for (int k = 0; k < 3; k++)
+                {
+                    P4QueueScheduler::PacketPtr packet;
+                    P4QueueScheduler::PacketPtr pushedOut;
+                    bool queued = s->Enqueue(port, meta, packet, &pushedOut);
+                    NS_TEST_EXPECT_MSG_EQ(queued,
+                                          (port == 2 || k < 2),
+                                          "Port " << port << ", packet " << k);
+                }
+            }
+        }
+        NS_TEST_EXPECT_MSG_EQ(s->GetNodeDrops("a"), 1, "Port 1's limit dropped one");
+        NS_TEST_EXPECT_MSG_EQ(s->GetSize(1), 2, "Port 1 holds two");
+        NS_TEST_EXPECT_MSG_EQ(s->GetSize(2), 3, "Port 2 holds three");
+        NS_TEST_EXPECT_MSG_EQ(woken.size(), 0, "Packets wake no port");
+
+        s->SetNodeRate(1, "a", DataRate("10Mbps"), 1500);
+        NS_TEST_EXPECT_MSG_EQ(rate(1, "a"), "10000000:1500", "Port 1, a, set");
+        NS_TEST_EXPECT_MSG_EQ(rate(2, "a"), "50000000:0", "Port 2, a, unchanged");
+        NS_TEST_EXPECT_MSG_EQ(Str(woken), "1 ", "Port 1 woken");
+        s->SetNodeRate(3, "a", DataRate("1Mbps"));
+        NS_TEST_EXPECT_MSG_EQ(rate(3, "a"), "1000000:0", "Port 3, without a tree, set");
+        NS_TEST_EXPECT_MSG_EQ(Str(woken), "1 ", "Port 3 has nothing to wake");
+        s->SetNodeRate("b", DataRate("20Mbps"));
+        NS_TEST_EXPECT_MSG_EQ(rate(2, "b"), "20000000:0", "Port 2, b, replaced");
+        NS_TEST_EXPECT_MSG_EQ(rate(9, "b"), "20000000:0", "A later port, b");
+        NS_TEST_EXPECT_MSG_EQ(Str(woken), "1 1 2 ", "The ports with a tree woken, in order");
+        s->SetNodeRate("a", DataRate());
+        for (uint32_t port : {1, 2, 3})
+        {
+            NS_TEST_EXPECT_MSG_EQ(rate(port, "a"), "0:0", "a's rates removed, port " << port);
+        }
+
+        s->SetNodeLimit(2, "a", 3);
+        NS_TEST_EXPECT_MSG_EQ(s->GetNodeLimit(2, "a"), 3, "Port 2's limit set");
+        NS_TEST_EXPECT_MSG_EQ(s->GetNodeLimit(1, "a"), 2, "Port 1's limit unchanged");
+        P4QueueMetadata meta;
+        meta.bytes = 100;
+        P4QueueScheduler::PacketPtr packet;
+        P4QueueScheduler::PacketPtr pushedOut;
+        NS_TEST_EXPECT_MSG_EQ(s->Enqueue(2, meta, packet, &pushedOut), false, "Port 2 is full");
+        s->SetNodeLimit("a", 0);
+        NS_TEST_EXPECT_MSG_EQ(s->GetNodeLimit(1, "a"), 0, "No limit at port 1");
+        NS_TEST_EXPECT_MSG_EQ(s->GetNodeLimit(5, "a"), 0, "No limit at a later port");
+        NS_TEST_EXPECT_MSG_EQ(s->Enqueue(1, meta, packet, &pushedOut), true, "Port 1 takes it");
+        NS_TEST_EXPECT_MSG_EQ(Str(woken), "1 1 2 1 2 ", "Limits wake no port");
+
+        const uint64_t drops = s->GetDrops();
+        NS_TEST_EXPECT_MSG_EQ(drops, 2, "Two drops");
+        s->Dispose();
+        NS_TEST_EXPECT_MSG_EQ(s->GetSize(1) + s->GetSize(2), 0, "Disposed: no packets");
+        NS_TEST_EXPECT_MSG_EQ(s->GetDrops(), drops, "Disposed: the drops stay");
+        s->SetNodeRate(1, "b", DataRate("1Mbps"));
+        NS_TEST_EXPECT_MSG_EQ(Str(woken), "1 1 2 1 2 ", "Disposed: nothing woken");
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * The switch and its scheduler:
+ * - A scheduler kept after the switch is destroyed (GetQueueScheduler())
+ *   holds no packet then (the switch disposed it while it lived; a packet
+ *   returns its PHV to its switch when it is freed), and its drops can be
+ *   read: strict priority, a PIFO and a PIFO tree, each with frames queued.
+ * - A rate set during the simulation reaches the waiting frames at once:
+ *   Tree root(a,b) with a at 1 Mbps, six frames to a; 500 us after they came,
+ *   SetNodeRate() sets a to 10 Mbps. Frame 0 left at once and the bucket
+ *   lacks its bits less those of 500 us at 1 Mbps; frame 1 leaves once the
+ *   bucket holds them at 10 Mbps (not after L(0) x 8 us, the time of the old
+ *   rate), and the others L(previous) x 0.8 us apart.
+ */
+class SchedulerLifetimeTestCase : public TestCase
+{
+  public:
+    SchedulerLifetimeTestCase()
+        : TestCase("Queue schedulers: kept after the switch, and woken by a rate change")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        for (const std::string& scheduler :
+             {std::string(), PIFO, std::string("ns3::P4PifoTreeScheduler[RankFields=rank]")})
+        {
+            std::vector<Arrival> arrivals;
+            Options o;
+            o.scheduler = scheduler;
+            Network net;
+            Simulator::Schedule(MilliSeconds(1), [&]() {
+                net = BuildNetwork(o, &arrivals);
+                SendBurst(net);
+            });
+            // Frame 0 takes 17 us at 100 Mbps: the others are still queued
+            Simulator::Stop(MilliSeconds(1) + MicroSeconds(40));
+            Simulator::Run();
+            Ptr<P4QueueScheduler> kept = net.sw->GetV1ModelCore()->GetQueueScheduler();
+            NS_TEST_EXPECT_MSG_GT(kept->GetSize(1), 5, "Frames queued: " << scheduler);
+            Simulator::Destroy();
+            net = Network(); // the last reference to the switch
+            NS_TEST_EXPECT_MSG_EQ(kept->GetSize(1), 0, "No packet kept: " << scheduler);
+            NS_TEST_EXPECT_MSG_EQ(kept->GetDrops(), 0, "The drops: " << scheduler);
+        }
+
+        std::vector<Arrival> arrivals;
+        Options o;
+        o.scheduler = "ns3::P4PifoTreeScheduler[Tree=root(a,b)|NodeRates=a:1Mbps]";
+        o.program = "pifo/tree_v1model.json";
+        Network net;
+        const Time sent = MilliSeconds(3);
+        const Time changed = sent + MicroSeconds(500);
+        Simulator::Schedule(MilliSeconds(1), [&]() {
+            net = BuildNetwork(o, &arrivals);
+            for (uint32_t k = 0; k < 6; k++)
+            {
+                Simulator::Schedule(sent - Simulator::Now(),
+                                    &SendTreeFrame,
+                                    net.sender,
+                                    net.receiver->GetAddress(),
+                                    200 + k,
+                                    TreeFrame{0, {0, 0, 0}});
+            }
+        });
+        Simulator::Schedule(changed, [&]() {
+            Ptr<P4PifoTreeScheduler> tree =
+                DynamicCast<P4PifoTreeScheduler>(net.sw->GetV1ModelCore()->GetQueueScheduler());
+            tree->SetNodeRate(1, "a", DataRate("10Mbps"));
+        });
+        Simulator::Stop(MilliSeconds(12));
+        Simulator::Run();
+        Simulator::Destroy();
+        NS_TEST_ASSERT_MSG_EQ(Str(FrameNumbers(arrivals)), "0 1 2 3 4 5 ", "All, in order");
+        auto us = [&arrivals](size_t k) { return arrivals[k].time.GetSeconds() * 1e6; };
+        auto bytes = [](size_t k) { return 214.0 + k; };
+        // Frame 0 passed the bucket when it left, its last bit L(0) x 0.08 us later
+        const double left = us(0) - bytes(0) * 0.08;
+        const double owed = bytes(0) * 8 - (changed.GetMicroSeconds() - left); // bits
+        NS_TEST_EXPECT_MSG_EQ_TOL(us(1),
+                                  changed.GetMicroSeconds() + owed / 10 + bytes(1) * 0.08,
+                                  0.01,
+                                  "Frame 1 once the bucket holds frame 0's bits at 10 Mbps");
+        for (size_t k = 2; k < 6; k++)
+        {
+            NS_TEST_EXPECT_MSG_EQ_TOL(us(k) - us(k - 1),
+                                      bytes(k - 1) * 0.8 + (bytes(k) - bytes(k - 1)) * 0.08,
+                                      0.01,
+                                      "Frame " << k << " at 10 Mbps");
+        }
+    }
+};
+
 /**
  * \ingroup p4sim-tests
  * PIFOs in a PSA switch (program fields_psa, whose ingress writes the rank
@@ -2894,7 +3147,9 @@ class PifoTreeRateSchedulerTestCase : public TestCase
  * apart at the receiver, with L(k) = 214 + k bytes. A PIFO tree whose root has
  * a rate of 10 Mbps sends it by rank too, each frame L(previous) x 0.8 us
  * after the one before left: the PSA switch gives the scheduler the frame's
- * length.
+ * length. A root at 1 Mbps that gets 10 Mbps 100 us after the burst
+ * (SetNodeRate()): the scheduler wakes the switch, and the next frame leaves
+ * once the bucket holds the bits that it still lacks of frame 0, at 10 Mbps.
  */
 class PsaPifoTestCase : public TestCase
 {
@@ -2907,8 +3162,9 @@ class PsaPifoTestCase : public TestCase
 
   private:
     /// \param scheduler QueueScheduler
+    /// \param changed if positive, when the root of the PIFO tree gets 10 Mbps
     /// \return the frames that arrived
-    std::vector<Arrival> Run(const std::string& scheduler)
+    std::vector<Arrival> Run(const std::string& scheduler, Time changed = Time())
     {
         std::vector<Arrival> arrivals;
         Options o;
@@ -2917,6 +3173,13 @@ class PsaPifoTestCase : public TestCase
         o.program = "pifo/fields_psa.json";
         Network net = BuildNetwork(o, &arrivals);
         SendBurst(net);
+        if (changed.IsStrictlyPositive())
+        {
+            Simulator::Schedule(changed, [&net]() {
+                DynamicCast<P4PifoTreeScheduler>(net.sw->GetCore()->GetQueueScheduler())
+                    ->SetNodeRate(1, "root", DataRate("10Mbps"));
+            });
+        }
         Simulator::Stop(MilliSeconds(10));
         Simulator::Run();
         Simulator::Destroy();
@@ -2954,6 +3217,27 @@ class PsaPifoTestCase : public TestCase
                          : bytes(ks[j]) * 0.08;
                 NS_TEST_EXPECT_MSG_EQ_TOL(gap, want, 0.01, name << ": frame " << ks[j]);
             }
+        }
+
+        const Time changed = MicroSeconds(101);
+        std::vector<Arrival> a =
+            Run("ns3::P4PifoTreeScheduler[Tree=root|RankFields=a|NodeRates=root:1Mbps]", changed);
+        std::vector<uint32_t> ks = FrameNumbers(a);
+        NS_TEST_ASSERT_MSG_EQ(Str(ks), Str(expected), "Rate changed: not by rank");
+        auto us = [&a](size_t j) { return a[j].time.GetSeconds() * 1e6; };
+        const double left = us(0) - bytes(ks[0]) * 0.08; // frame 0 passed the bucket
+        const double owed = bytes(ks[0]) * 8 - (changed.GetMicroSeconds() - left); // bits
+        NS_TEST_EXPECT_MSG_EQ_TOL(us(1),
+                                  changed.GetMicroSeconds() + owed / 10 + bytes(ks[1]) * 0.08,
+                                  0.01,
+                                  "Rate changed: frame " << ks[1] << " at 10 Mbps");
+        for (size_t j = 2; j < a.size(); j++)
+        {
+            NS_TEST_EXPECT_MSG_EQ_TOL(us(j) - us(j - 1),
+                                      bytes(ks[j - 1]) * 0.8 +
+                                          (bytes(ks[j]) - bytes(ks[j - 1])) * 0.08,
+                                      0.01,
+                                      "Rate changed: frame " << ks[j]);
         }
     }
 };
@@ -2997,6 +3281,8 @@ static class P4QueueSchedulerTestSuite : public TestSuite
         AddTestCase(new PifoTreeRateTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new PifoTreeRateRandomTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new PifoTreeRateSchedulerTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new PifoTreeNodeSettingsTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new SchedulerLifetimeTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new PsaPifoTestCase(), P4SIM_TEST_QUICK);
     }
 } g_p4QueueSchedulerTestSuite;

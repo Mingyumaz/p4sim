@@ -79,6 +79,7 @@ class P4CoreV1model : public P4SwitchCore
                       const Address& destination) override;
     void swap_notify_() override;
     void ProgramSwapped() override;
+    void QueuesChanged(uint32_t port) override;
     void start_and_return_() override;
     void reset_target_state_() override;
     void HandleIngressPipeline() override;

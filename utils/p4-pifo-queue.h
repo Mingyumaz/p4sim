@@ -149,6 +149,15 @@ class PifoQueues
         return it == m_ports.end() ? 0 : it->second.drops;
     }
 
+    /// Drop the items of every PIFO; capacities and drop counts stay
+    void Clear()
+    {
+        for (auto& kv : m_ports)
+        {
+            kv.second.entries.clear();
+        }
+    }
+
     /// The items that all PIFOs dropped
     uint64_t GetTotalDrops() const
     {

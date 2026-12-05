@@ -302,6 +302,17 @@ P4CoreV1model::ScheduleEgressIfNeeded(uint32_t port)
 }
 
 void
+P4CoreV1model::QueuesChanged(uint32_t port)
+{
+    // A port without packets has no next one; others may have a pending
+    // dequeue at the time the scheduler gave before
+    if (m_queueScheduler->GetSize(port) > 0)
+    {
+        ScheduleEgressIfNeeded(port);
+    }
+}
+
+void
 P4CoreV1model::EventDrivenEgressDequeue(uint32_t port)
 {
     NS_LOG_FUNCTION(this << port);

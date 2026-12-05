@@ -655,6 +655,16 @@ class P4SwitchCore : public bm::Switch
     virtual void ProgramSwapped();
 
     /**
+     * @brief Called when the queue scheduler says that the next packet of
+     * \p port may leave at another time than it said before, such as after a
+     * rate set during the simulation (P4QueueScheduler::SetWakeCallback()). A
+     * core with output queues then asks the scheduler again. The default does
+     * nothing.
+     * @param port the egress port
+     */
+    virtual void QueuesChanged(uint32_t port);
+
+    /**
      * @brief Add the Thrift services of the target to the Thrift server of this
      * switch, such as "simple_switch" for the commands that simple_switch_CLI adds
      * to the runtime CLI, with AddThriftService(). StartThriftServer() calls it

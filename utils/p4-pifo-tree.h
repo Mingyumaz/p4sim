@@ -292,24 +292,97 @@ class PifoTree
      * bytes pass at once. For a node below the root, the elements are the
      * references to it in its parent; for the root, the items that Pop() gives
      * out. The bucket starts full; the times are nanoseconds.
+     *
+     * During a simulation (a node that has a bucket): the bucket keeps the
+     * bits that it lacks at \p now, of the elements that passed it and entered
+     * the parent, and fills at the new rate from then on. The elements that
+     * passed it and still wait for the time it gave them pass it again at
+     * \p now, in their order, at the new rate; without a bucket they enter the
+     * parent at once. Elements that wait for a shaping time before a node
+     * without a bucket do not pass its new one.
      * @param node a node, below GetNodes() of the shape
      * @param bitRate the rate in bit/s; 0: no bucket
      * @param burst the bucket in bytes
+     * @param now the time; not before the times of earlier calls
      */
-    void SetRate(uint32_t node, uint64_t bitRate, uint64_t burst)
+    void SetRate(uint32_t node, uint64_t bitRate, uint64_t burst, uint64_t now = 0)
     {
-        m_nodes[node].rate = bitRate;
-        m_nodes[node].burst = burst;
-        m_nodes[node].due = 0;
+        Release(now);
+        NodeQueue& q = m_nodes[node];
+        // What the bucket lacks, in bits x 10^9 (due - now x rate): the same at
+        // any rate. The root's bucket holds no element back: Pop() runs it.
+        Wide owed = q.rate > 0 && q.due > static_cast<Wide>(now) * q.rate
+                        ? q.due - static_cast<Wide>(now) * q.rate
+                        : 0;
+        std::vector<Step> passed; // in the order the old bucket let them pass
+        for (auto it = m_waiting.begin(); it != m_waiting.end();)
+        {
+            if (!it->second.passed || it->second.child != node)
+            {
+                ++it;
+                continue;
+            }
+            const Wide bits = static_cast<Wide>(it->second.bytes) * BYTE_NS;
+            owed = owed > bits ? owed - bits : 0;
+            m_bounds.erase(Key{it->second.bound, it->second.arrival});
+            passed.push_back(std::move(it->second));
+            it = m_waiting.erase(it);
+        }
+        q.rate = bitRate;
+        q.burst = burst;
+        q.due = bitRate > 0 && owed > 0 ? static_cast<Wide>(now) * bitRate + owed : 0;
+        for (Step& step : passed)
+        {
+            const uint64_t pass = Pass(node, now, step.bytes);
+            if (pass > now)
+            {
+                Wait(std::move(step), pass, false, true);
+            }
+            else
+            {
+                Enter(std::move(step), now);
+            }
+        }
+    }
+
+    /// @param node a node, below GetNodes() of the shape
+    /// @return its bucket's rate in bit/s and size in bytes; rate 0: none
+    std::pair<uint64_t, uint64_t> GetRate(uint32_t node) const
+    {
+        return {m_nodes[node].rate, m_nodes[node].burst};
     }
 
     /**
      * @param node a node, below GetNodes() of the shape
-     * @param items the items that its subtree holds at most, the waiting ones too
+     * @param items the items that its subtree holds at most, the waiting ones
+     *        too; a lower limit than it holds drops nothing that is queued
      */
     void SetLimit(uint32_t node, size_t items)
     {
         m_nodes[node].limit = items;
+    }
+
+    /// @param node a node, below GetNodes() of the shape
+    /// @return the items that its subtree holds at most; SIZE_MAX: no limit
+    size_t GetLimit(uint32_t node) const
+    {
+        return m_nodes[node].limit;
+    }
+
+    /// Drop every item, the waiting ones too; capacity, rates, limits and drop
+    /// counts stay, and the buckets are full
+    void Clear()
+    {
+        for (NodeQueue& q : m_nodes)
+        {
+            q.refs.clear();
+            q.items.clear();
+            q.size = 0;
+            q.due = 0;
+        }
+        m_waiting.clear();
+        m_bounds.clear();
+        m_size = 0;
     }
 
     /**
@@ -650,6 +723,7 @@ class PifoTree
         uint32_t node{0};    ///< the node it enters
         uint32_t child{0};   ///< a reference: the child it names
         bool bucket{false};  ///< it still has to pass the bucket of the child
+        bool passed{false};  ///< it waits for the time the bucket of the child gave it
         uint64_t arrival{0}; ///< the item's place in the order of arrival
         uint64_t bound{0};   ///< not in the root before then
         Ranks ranks{};       ///< the item's ranks
@@ -713,10 +787,11 @@ class PifoTree
     }
 
     /// Let \p step wait until \p time, then pass the bucket of its child if
-    /// \p bucket
-    void Wait(Step&& step, uint64_t time, bool bucket)
+    /// \p bucket; \p passed: \p time is the one that bucket gave it
+    void Wait(Step&& step, uint64_t time, bool bucket, bool passed = false)
     {
         step.bucket = bucket;
+        step.passed = passed;
         // It reaches the root no earlier than the times of the levels above
         step.bound = time;
         for (uint32_t d = 0; d < m_shape.GetNode(step.node).depth; d++)
@@ -764,7 +839,7 @@ class PifoTree
                 const uint64_t pass = Pass(step.child, now, step.bytes);
                 if (pass > now)
                 {
-                    Wait(std::move(step), pass, false);
+                    Wait(std::move(step), pass, false, true);
                     return;
                 }
             }
@@ -787,7 +862,7 @@ class PifoTree
                 const uint64_t pass = Pass(step.child, time, step.bytes);
                 if (pass > time)
                 {
-                    Wait(std::move(step), pass, false);
+                    Wait(std::move(step), pass, false, true);
                     continue;
                 }
             }

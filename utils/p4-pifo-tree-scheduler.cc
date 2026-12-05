@@ -14,6 +14,8 @@
 #include "ns3/simulator.h"
 #include "ns3/string.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <iostream>
 #include <sstream>
 
@@ -124,7 +126,10 @@ P4PifoTreeScheduler::GetTypeId()
                           "priority. The root's rate shapes the port: it sends a packet once "
                           "the root's bucket holds its bytes. The bytes are those of the frame "
                           "as it entered the switch (packet_length in v1model). Each port's "
-                          "tree has its own buckets. Empty: none.",
+                          "tree has its own buckets. A port before the node, as in "
+                          "2/a:50Mbps, gives the node at that port its own bucket, in place "
+                          "of the one for all ports. SetNodeRate() changes them during the "
+                          "simulation. Empty: none.",
                           StringValue(""),
                           MakeStringAccessor(&P4PifoTreeScheduler::m_nodeRatesText),
                           MakeStringChecker())
@@ -133,7 +138,10 @@ P4PifoTreeScheduler::GetTypeId()
                           "a:32,b:32. A packet whose path passes a node whose subtree holds "
                           "that many packets (the waiting ones too) is dropped when it "
                           "arrives, counted in GetDrops() and GetNodeDrops(). Each port's "
-                          "tree has its own. Empty: none.",
+                          "tree has its own. A port before the node, as in 2/a:8, gives the "
+                          "node at that port its own limit, in place of the one for all "
+                          "ports. SetNodeLimit() changes them during the simulation. Empty: "
+                          "none.",
                           StringValue(""),
                           MakeStringAccessor(&P4PifoTreeScheduler::m_nodeLimitsText),
                           MakeStringChecker());
@@ -180,25 +188,57 @@ SplitColons(const std::string& text)
     }
 }
 
+/// \param text "port/node" or "node"
+/// \param port gets the port; -1 (every port) without one
+/// \param node gets the node's name
+/// \return false if the port is no number of a port
+bool
+SplitPort(const std::string& text, int64_t* port, std::string* node)
+{
+    size_t slash = text.find('/');
+    if (slash == std::string::npos)
+    {
+        *port = -1;
+        *node = text;
+        return true;
+    }
+    std::string portText = text.substr(0, slash);
+    portText.erase(portText.find_last_not_of(" \t") + 1);
+    *node = text.substr(slash + 1);
+    node->erase(0, node->find_first_not_of(" \t"));
+    uint64_t value = 0;
+    if (!ParseCount(portText, &value) || value > UINT32_MAX)
+    {
+        return false;
+    }
+    *port = static_cast<int64_t>(value);
+    return true;
+}
+
 } // namespace
 
 std::vector<P4PifoTreeScheduler::NodeRate>
 P4PifoTreeScheduler::ParseNodeRates(const std::string& text, const std::string& where) const
 {
     std::vector<NodeRate> rates;
-    std::set<uint32_t> seen;
+    std::set<std::pair<int64_t, uint32_t>> seen;
     for (const std::string& entry : SplitFields(text))
     {
         std::vector<std::string> parts = SplitColons(entry);
         NS_ABORT_MSG_IF(parts.size() < 2 || parts.size() > 3,
                         where << "NodeRates \"" << text << "\": \"" << entry
-                              << "\" is not node:rate or node:rate:burst");
-        int node = m_shape.FindNode(parts[0]);
+                              << "\" is not [port/]node:rate or [port/]node:rate:burst");
+        int64_t port = ALL_PORTS;
+        std::string name;
+        NS_ABORT_MSG_IF(!SplitPort(parts[0], &port, &name),
+                        where << "NodeRates \"" << text << "\": \"" << parts[0]
+                              << "\" has no port number before the '/'");
+        int node = m_shape.FindNode(name);
         NS_ABORT_MSG_IF(node < 0,
                         where << "NodeRates \"" << text << "\": the tree " << m_shape.ToString()
-                              << " has no node \"" << parts[0] << "\"");
-        NS_ABORT_MSG_IF(!seen.insert(static_cast<uint32_t>(node)).second,
-                        where << "NodeRates \"" << text << "\": node " << parts[0] << " twice");
+                              << " has no node \"" << name << "\"");
+        NS_ABORT_MSG_IF(!seen.insert({port, static_cast<uint32_t>(node)}).second,
+                        where << "NodeRates \"" << text << "\": " << parts[0] << " twice");
         // One word: DataRate reads up to a space, so "30 Mbps" would be 30 bit/s
         DataRate rate;
         std::string rest;
@@ -211,33 +251,38 @@ P4PifoTreeScheduler::ParseNodeRates(const std::string& text, const std::string& 
         NS_ABORT_MSG_IF(parts.size() == 3 && !ParseCount(parts[2], &burst),
                         where << "NodeRates \"" << text << "\": the burst \"" << parts[2]
                               << "\" is no number of bytes");
-        rates.push_back({static_cast<uint32_t>(node), rate.GetBitRate(), burst});
+        rates.push_back({port, static_cast<uint32_t>(node), rate.GetBitRate(), burst});
     }
     return rates;
 }
 
-std::vector<std::pair<uint32_t, size_t>>
+std::vector<P4PifoTreeScheduler::NodeLimit>
 P4PifoTreeScheduler::ParseNodeLimits(const std::string& text, const std::string& where) const
 {
-    std::vector<std::pair<uint32_t, size_t>> limits;
-    std::set<uint32_t> seen;
+    std::vector<NodeLimit> limits;
+    std::set<std::pair<int64_t, uint32_t>> seen;
     for (const std::string& entry : SplitFields(text))
     {
         std::vector<std::string> parts = SplitColons(entry);
         NS_ABORT_MSG_IF(parts.size() != 2,
                         where << "NodeLimits \"" << text << "\": \"" << entry
-                              << "\" is not node:packets");
-        int node = m_shape.FindNode(parts[0]);
+                              << "\" is not [port/]node:packets");
+        int64_t port = ALL_PORTS;
+        std::string name;
+        NS_ABORT_MSG_IF(!SplitPort(parts[0], &port, &name),
+                        where << "NodeLimits \"" << text << "\": \"" << parts[0]
+                              << "\" has no port number before the '/'");
+        int node = m_shape.FindNode(name);
         NS_ABORT_MSG_IF(node < 0,
                         where << "NodeLimits \"" << text << "\": the tree " << m_shape.ToString()
-                              << " has no node \"" << parts[0] << "\"");
-        NS_ABORT_MSG_IF(!seen.insert(static_cast<uint32_t>(node)).second,
-                        where << "NodeLimits \"" << text << "\": node " << parts[0] << " twice");
+                              << " has no node \"" << name << "\"");
+        NS_ABORT_MSG_IF(!seen.insert({port, static_cast<uint32_t>(node)}).second,
+                        where << "NodeLimits \"" << text << "\": " << parts[0] << " twice");
         uint64_t packets = 0;
         NS_ABORT_MSG_IF(!ParseCount(parts[1], &packets) || packets == 0,
                         where << "NodeLimits \"" << text << "\": \"" << parts[1]
                               << "\" is no number of packets above 0");
-        limits.emplace_back(static_cast<uint32_t>(node), static_cast<size_t>(packets));
+        limits.push_back({port, static_cast<uint32_t>(node), static_cast<size_t>(packets)});
     }
     return limits;
 }
@@ -363,7 +408,10 @@ P4PifoTreeScheduler::Enqueue(uint32_t port,
             }
         }
     }
-    if (meta.bytes == 0 && !m_nodeRates.empty() && !m_warnedNoBytes)
+    if (meta.bytes == 0 && !m_warnedNoBytes &&
+        std::any_of(m_nodeRates.begin(), m_nodeRates.end(), [](const NodeRate& r) {
+            return r.rate > 0;
+        }))
     {
         m_warnedNoBytes = true;
         std::cerr << "P4sim warning: switch " << m_switchId << ": P4PifoTreeScheduler: a "
@@ -519,16 +567,223 @@ P4PifoTreeScheduler::GetLeafDrops() const
 uint64_t
 P4PifoTreeScheduler::GetNodeDrops(const std::string& node) const
 {
-    int n = m_shape.FindNode(node);
-    NS_ABORT_MSG_IF(n < 0,
-                    "P4PifoTreeScheduler::GetNodeDrops: the tree "
-                        << m_shape.ToString() << " has no node \"" << node << "\"");
+    uint32_t n = NodeIndex(node, "GetNodeDrops");
     uint64_t drops = 0;
     for (const auto& kv : m_trees)
     {
-        drops += kv.second.GetLimitDrops(static_cast<uint32_t>(n));
+        drops += kv.second.GetLimitDrops(n);
     }
     return drops;
+}
+
+void
+P4PifoTreeScheduler::SetNodeRate(uint32_t port,
+                                 const std::string& node,
+                                 DataRate rate,
+                                 uint64_t burst)
+{
+    NS_LOG_FUNCTION(this << port << node << rate << burst);
+    uint32_t n = NodeIndex(node, "SetNodeRate");
+    const uint64_t bitRate = rate.GetBitRate();
+    auto it = std::find_if(m_nodeRates.begin(), m_nodeRates.end(), [&](const NodeRate& r) {
+        return r.port == port && r.node == n;
+    });
+    // Rate 0 stays as an entry: the port then has no bucket, whatever all ports have
+    if (it == m_nodeRates.end())
+    {
+        m_nodeRates.push_back({port, n, bitRate, burst});
+    }
+    else
+    {
+        it->rate = bitRate;
+        it->burst = burst;
+    }
+    auto tree = m_trees.find(port);
+    if (tree != m_trees.end())
+    {
+        tree->second.SetRate(n, bitRate, burst, Now());
+        Wake(port);
+    }
+}
+
+void
+P4PifoTreeScheduler::SetNodeRate(const std::string& node, DataRate rate, uint64_t burst)
+{
+    NS_LOG_FUNCTION(this << node << rate << burst);
+    uint32_t n = NodeIndex(node, "SetNodeRate");
+    const uint64_t bitRate = rate.GetBitRate();
+    m_nodeRates.erase(std::remove_if(m_nodeRates.begin(),
+                                     m_nodeRates.end(),
+                                     [n](const NodeRate& r) { return r.node == n; }),
+                      m_nodeRates.end());
+    if (bitRate > 0)
+    {
+        m_nodeRates.push_back({ALL_PORTS, n, bitRate, burst});
+    }
+    for (auto& kv : m_trees)
+    {
+        kv.second.SetRate(n, bitRate, burst, Now());
+    }
+    WakeAll();
+}
+
+std::pair<DataRate, uint64_t>
+P4PifoTreeScheduler::GetNodeRate(uint32_t port, const std::string& node) const
+{
+    uint32_t n = NodeIndex(node, "GetNodeRate");
+    if (const Tree* tree = FindTree(port))
+    {
+        std::pair<uint64_t, uint64_t> bucket = tree->GetRate(n);
+        return {DataRate(bucket.first), bucket.second};
+    }
+    if (const NodeRate* r = FindNodeRate(port, n))
+    {
+        return {DataRate(r->rate), r->burst};
+    }
+    return {DataRate(), 0};
+}
+
+void
+P4PifoTreeScheduler::SetNodeLimit(uint32_t port, const std::string& node, size_t packets)
+{
+    NS_LOG_FUNCTION(this << port << node << packets);
+    uint32_t n = NodeIndex(node, "SetNodeLimit");
+    const size_t limit = packets > 0 ? packets : SIZE_MAX;
+    auto it = std::find_if(m_nodeLimits.begin(), m_nodeLimits.end(), [&](const NodeLimit& l) {
+        return l.port == port && l.node == n;
+    });
+    // No limit stays as an entry: the port then has none, whatever all ports have
+    if (it == m_nodeLimits.end())
+    {
+        m_nodeLimits.push_back({port, n, limit});
+    }
+    else
+    {
+        it->packets = limit;
+    }
+    auto tree = m_trees.find(port);
+    if (tree != m_trees.end())
+    {
+        tree->second.SetLimit(n, limit); // when the next packet leaves stays as it is
+    }
+}
+
+void
+P4PifoTreeScheduler::SetNodeLimit(const std::string& node, size_t packets)
+{
+    NS_LOG_FUNCTION(this << node << packets);
+    uint32_t n = NodeIndex(node, "SetNodeLimit");
+    const size_t limit = packets > 0 ? packets : SIZE_MAX;
+    m_nodeLimits.erase(std::remove_if(m_nodeLimits.begin(),
+                                      m_nodeLimits.end(),
+                                      [n](const NodeLimit& l) { return l.node == n; }),
+                       m_nodeLimits.end());
+    if (packets > 0)
+    {
+        m_nodeLimits.push_back({ALL_PORTS, n, limit});
+    }
+    for (auto& kv : m_trees)
+    {
+        kv.second.SetLimit(n, limit);
+    }
+}
+
+size_t
+P4PifoTreeScheduler::GetNodeLimit(uint32_t port, const std::string& node) const
+{
+    uint32_t n = NodeIndex(node, "GetNodeLimit");
+    size_t limit = SIZE_MAX;
+    if (const Tree* tree = FindTree(port))
+    {
+        limit = tree->GetLimit(n);
+    }
+    else if (const NodeLimit* l = FindNodeLimit(port, n))
+    {
+        limit = l->packets;
+    }
+    return limit == SIZE_MAX ? 0 : limit;
+}
+
+void
+P4PifoTreeScheduler::DoDispose()
+{
+    // Free the packets while the switch that made them lives (see
+    // P4QueueScheduler::DoDispose); the drop counts stay
+    for (auto& kv : m_trees)
+    {
+        kv.second.Clear();
+    }
+    P4QueueScheduler::DoDispose();
+}
+
+const P4PifoTreeScheduler::NodeRate*
+P4PifoTreeScheduler::FindNodeRate(size_t port, uint32_t node) const
+{
+    const NodeRate* all = nullptr;
+    for (const NodeRate& r : m_nodeRates)
+    {
+        if (r.node != node)
+        {
+            continue;
+        }
+        if (r.port == static_cast<int64_t>(port))
+        {
+            return &r;
+        }
+        if (r.port == ALL_PORTS)
+        {
+            all = &r;
+        }
+    }
+    return all;
+}
+
+const P4PifoTreeScheduler::NodeLimit*
+P4PifoTreeScheduler::FindNodeLimit(size_t port, uint32_t node) const
+{
+    const NodeLimit* all = nullptr;
+    for (const NodeLimit& l : m_nodeLimits)
+    {
+        if (l.node != node)
+        {
+            continue;
+        }
+        if (l.port == static_cast<int64_t>(port))
+        {
+            return &l;
+        }
+        if (l.port == ALL_PORTS)
+        {
+            all = &l;
+        }
+    }
+    return all;
+}
+
+uint32_t
+P4PifoTreeScheduler::NodeIndex(const std::string& node, const std::string& function) const
+{
+    int n = m_shape.FindNode(node);
+    NS_ABORT_MSG_IF(n < 0,
+                    "P4PifoTreeScheduler::" << function << ": the tree " << m_shape.ToString()
+                                            << " has no node \"" << node << "\"");
+    return static_cast<uint32_t>(n);
+}
+
+void
+P4PifoTreeScheduler::WakeAll() const
+{
+    // In the order of the ports, so the events come out the same on every platform
+    std::vector<size_t> ports;
+    for (const auto& kv : m_trees)
+    {
+        ports.push_back(kv.first);
+    }
+    std::sort(ports.begin(), ports.end());
+    for (size_t port : ports)
+    {
+        Wake(static_cast<uint32_t>(port));
+    }
 }
 
 P4PifoTreeScheduler::Tree&
@@ -538,13 +793,16 @@ P4PifoTreeScheduler::GetTree(size_t port)
     if (it == m_trees.end())
     {
         it = m_trees.emplace(port, Tree(m_shape, m_capacity)).first;
-        for (const NodeRate& r : m_nodeRates)
+        for (uint32_t node = 0; node < m_shape.GetNodes(); node++)
         {
-            it->second.SetRate(r.node, r.rate, r.burst);
-        }
-        for (const auto& limit : m_nodeLimits)
-        {
-            it->second.SetLimit(limit.first, limit.second);
+            if (const NodeRate* r = FindNodeRate(port, node))
+            {
+                it->second.SetRate(node, r->rate, r->burst);
+            }
+            if (const NodeLimit* l = FindNodeLimit(port, node))
+            {
+                it->second.SetLimit(node, l->packets);
+            }
         }
     }
     return it->second;

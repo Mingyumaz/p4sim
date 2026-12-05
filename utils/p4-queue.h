@@ -603,6 +603,27 @@ class NSQueueingLogicPriRL
         queue_rate_pps = pps;
     }
 
+    /**
+     * @brief Drop every queued element; capacities and rates stay as they are
+     */
+    void clear()
+    {
+        LockType lock(mutex);
+        for (auto& p : queues_info)
+        {
+            for (QueueInfoPri& q_info_pri : p.second)
+            {
+                q_info_pri.queue = MyQ();
+                q_info_pri.size = 0;
+            }
+            p.second.size = 0;
+        }
+        for (WorkerInfo& w_info : workers_info)
+            w_info.size = 0;
+        for (MyQ& q : queues)
+            q = MyQ();
+    }
+
     //! Deleted copy constructor
     NSQueueingLogicPriRL(const NSQueueingLogicPriRL&) = delete;
     //! Deleted copy assignment operator

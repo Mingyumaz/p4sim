@@ -9,6 +9,7 @@
 #ifndef P4_PIFO_TREE_SCHEDULER_H
 #define P4_PIFO_TREE_SCHEDULER_H
 
+#include "ns3/data-rate.h"
 #include "ns3/p4-pifo-tree.h"
 #include "ns3/p4-queue-scheduler.h"
 
@@ -70,7 +71,9 @@ namespace ns3
  * of the packet whose reference it holds, so it counts the bytes that leave
  * exactly when the node sends its packets in their order of arrival and its
  * references reach the bucket in that order too (no ShapingFields time holds
- * them and no node below has a rate).
+ * them and no node below has a rate). Each port's tree has its own buckets and
+ * limits, the same at every port unless one names its port ("2/a:50Mbps");
+ * SetNodeRate() and SetNodeLimit() change them during the simulation.
  *
  * Each tree holds QueueBufferSize packets, for the whole port, the waiting ones
  * too; a full tree, or a leaf that does not exist, drops the arriving packet.
@@ -125,27 +128,114 @@ class P4PifoTreeScheduler : public P4QueueScheduler
     ///         at all ports
     uint64_t GetNodeDrops(const std::string& node) const;
 
+    /**
+     * \brief Set the token bucket of \p node at \p port, as NodeRates does for
+     * one port, also during the simulation. The bucket keeps the bits that it
+     * lacks now and fills at the new rate; the references that passed it and
+     * still wait for their time pass it again, at the new rate (PifoTree's
+     * SetRate()). The switch then looks again when the port's next packet may
+     * leave.
+     * \param port the port
+     * \param node the name of a node of the tree
+     * \param rate the rate; 0: no bucket
+     * \param burst the bucket in bytes, as in NodeRates
+     */
+    void SetNodeRate(uint32_t port, const std::string& node, DataRate rate, uint64_t burst = 0);
+
+    /**
+     * \brief Set the token bucket of \p node at every port, also at the ports
+     * that get their tree later; it replaces the buckets that NodeRates or
+     * SetNodeRate() gave \p node at single ports
+     * \param node the name of a node of the tree
+     * \param rate the rate; 0: no bucket
+     * \param burst the bucket in bytes, as in NodeRates
+     */
+    void SetNodeRate(const std::string& node, DataRate rate, uint64_t burst = 0);
+
+    /// \param port the port
+    /// \param node the name of a node of the tree
+    /// \return the rate of the node's bucket at \p port (0: none) and its burst in bytes
+    std::pair<DataRate, uint64_t> GetNodeRate(uint32_t port, const std::string& node) const;
+
+    /**
+     * \brief Set the backlog limit of \p node at \p port, as NodeLimits does
+     * for one port, also during the simulation. A limit below what the subtree
+     * holds drops nothing that is queued, only the packets that arrive.
+     * \param port the port
+     * \param node the name of a node of the tree
+     * \param packets the packets that its subtree may hold; 0: no limit
+     */
+    void SetNodeLimit(uint32_t port, const std::string& node, size_t packets);
+
+    /**
+     * \brief Set the backlog limit of \p node at every port, also at the ports
+     * that get their tree later; it replaces the limits that NodeLimits or
+     * SetNodeLimit() gave \p node at single ports
+     * \param node the name of a node of the tree
+     * \param packets the packets that its subtree may hold; 0: no limit
+     */
+    void SetNodeLimit(const std::string& node, size_t packets);
+
+    /// \param port the port
+    /// \param node the name of a node of the tree
+    /// \return the limit of the node at \p port; 0: none
+    size_t GetNodeLimit(uint32_t port, const std::string& node) const;
+
+  protected:
+    void DoDispose() override;
+
   private:
     using Tree = PifoTree<PacketPtr>; ///< the tree of a port
 
-    /// A token bucket of NodeRates
+    /// Every port, in NodeRate::port and NodeLimit::port
+    static constexpr int64_t ALL_PORTS = -1;
+
+    /// A token bucket of NodeRates or SetNodeRate()
     struct NodeRate
     {
+        int64_t port;   ///< its port; ALL_PORTS: every port without its own
         uint32_t node;  ///< the node
-        uint64_t rate;  ///< bit/s
+        uint64_t rate;  ///< bit/s; 0: none
         uint64_t burst; ///< bytes
     };
 
-    /// \param text "node:rate[:burst],..."
+    /// A backlog limit of NodeLimits or SetNodeLimit()
+    struct NodeLimit
+    {
+        int64_t port;   ///< its port; ALL_PORTS: every port without its own
+        uint32_t node;  ///< the node
+        size_t packets; ///< SIZE_MAX: none
+    };
+
+    /// \param text "[port/]node:rate[:burst],..."
     /// \param where for messages
     /// \return the token buckets; aborts on a mistake
     std::vector<NodeRate> ParseNodeRates(const std::string& text, const std::string& where) const;
 
-    /// \param text "node:packets,..."
+    /// \param text "[port/]node:packets,..."
     /// \param where for messages
-    /// \return the limit of each node named; aborts on a mistake
-    std::vector<std::pair<uint32_t, size_t>> ParseNodeLimits(const std::string& text,
-                                                             const std::string& where) const;
+    /// \return the limits; aborts on a mistake
+    std::vector<NodeLimit> ParseNodeLimits(const std::string& text, const std::string& where) const;
+
+    /// \param port a port
+    /// \param node a node
+    /// \return the bucket of \p node at \p port: its own, else that of every
+    ///         port; nullptr if none
+    const NodeRate* FindNodeRate(size_t port, uint32_t node) const;
+
+    /// \param port a port
+    /// \param node a node
+    /// \return the limit of \p node at \p port, as FindNodeRate()
+    const NodeLimit* FindNodeLimit(size_t port, uint32_t node) const;
+
+    /// \param node the name of a node
+    /// \param function for the message
+    /// \return its index; aborts if the tree has no such node
+    uint32_t NodeIndex(const std::string& node, const std::string& function) const;
+
+    /// Tell the switch that the next packets of the ports with a tree may leave
+    /// at other times
+    void WakeAll() const;
 
     /// \return the simulation time in ns, the clock of the trees
     static uint64_t Now();
@@ -173,8 +263,8 @@ class P4PifoTreeScheduler : public P4QueueScheduler
     std::string m_nodeRatesText;                           ///< "NodeRates" attribute
     std::string m_nodeLimitsText;                          ///< "NodeLimits" attribute
     PifoTreeShape m_shape;                                 ///< the shape, from Tree
-    std::vector<NodeRate> m_nodeRates;                     ///< from NodeRates
-    std::vector<std::pair<uint32_t, size_t>> m_nodeLimits; ///< from NodeLimits
+    std::vector<NodeRate> m_nodeRates;                     ///< NodeRates, SetNodeRate()
+    std::vector<NodeLimit> m_nodeLimits;                   ///< NodeLimits, SetNodeLimit()
     std::vector<std::string> m_rankFields;                 ///< a field per level, from RankFields
     std::vector<std::string> m_dequeueRankFields;          ///< from DequeueRankFields
     std::vector<std::string> m_shapingFields;              ///< from ShapingFields
