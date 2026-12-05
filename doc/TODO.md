@@ -195,6 +195,13 @@ the run time in the default build.
     manager's thread even when the manager was never started, which crashes
     with glibc 2.43 (Ubuntu 26.04). P4sim is not affected: its switches have a
     device manager without ports instead of BMI.
+  - Upstream fix for BMv2's action profiles (1.15.8, also its main branch):
+    `ActionProfile::reset_state()` does not free the handles of the groups, so
+    reading the groups afterwards (`act_prof_dump`) writes past the end of a
+    vector, and a new group gets a handle that BMv2 no longer holds;
+    `P4SwitchCore::reset_state()` deletes the groups first. And `table_clear` of
+    an indirect table keeps the references of its entries: their members and
+    groups stay in use, and `P4SwitchCore::reset_state()` cannot delete them.
 - **Deprecated, to remove in the next major version:** the attributes
   `ChannelType` and `EnableTracing`, and the meter-array overloads of
   `P4Controller::SetMeterRates()`, `GetMeterRates()` and `ResetMeterRates()`

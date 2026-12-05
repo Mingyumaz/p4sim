@@ -671,6 +671,45 @@ P4SwitchCore::mt_clear_entries(bm::cxt_id_t cxt_id,
 bm::RuntimeInterface::ErrorCode
 P4SwitchCore::reset_state()
 {
+    // BMv2's ActionProfile::reset_state() (1.15.8, also its main branch in
+    // December 2026) forgets the groups of an action selector but not their
+    // handles: reading the groups afterwards writes past the end of a vector,
+    // and a new group gets a handle that BMv2 no longer holds. Deleting the
+    // groups first frees their handles. A group that an entry points to cannot
+    // be deleted, so the entries of the tables with a selector are deleted
+    // first, which reset_state does anyway; one by one, since BMv2's
+    // table_clear keeps the references (after a table_clear of such a table,
+    // its groups stay in use, and BMv2's fault remains).
+    Json::Value root;
+    Json::CharReaderBuilder reader;
+    std::string errors;
+    std::istringstream config(get_config());
+    if (Json::parseFromStream(reader, config, &root, &errors))
+    {
+        for (const Json::Value& pipeline : root["pipelines"])
+        {
+            for (const Json::Value& table : pipeline["tables"])
+            {
+                if (table["type"].asString() == "indirect_ws")
+                {
+                    const std::string name = table["name"].asString();
+                    for (const auto& entry : mt_indirect_ws_get_entries(0, name))
+                    {
+                        mt_indirect_delete_entry(0, name, entry.handle);
+                    }
+                    mt_indirect_reset_default_entry(0, name);
+                }
+            }
+            for (const Json::Value& profile : pipeline["action_profiles"])
+            {
+                const std::string name = profile["name"].asString();
+                for (const auto& group : mt_act_prof_get_groups(0, name))
+                {
+                    mt_act_prof_delete_group(0, name, group.grp);
+                }
+            }
+        }
+    }
     bm::RuntimeInterface::ErrorCode rc = bm::SwitchWContexts::reset_state();
     if (m_learningTable)
     {

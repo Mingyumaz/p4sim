@@ -461,7 +461,8 @@ class P4SwitchCore : public bm::Switch
                                         bool reset_default_entry) override;
 
     /// @brief Reset the state of the switch (runtime API): its tables are empty
-    ///        afterwards, so the learning table forgets its entries
+    ///        afterwards, so the learning table forgets its entries. The groups of
+    ///        action selectors are deleted first, since BMv2 keeps their handles.
     bm::RuntimeInterface::ErrorCode reset_state() override;
 
     // === Counters and meters of the runtime API (runtime CLI, P4RuntimeApi) ===
