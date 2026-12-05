@@ -252,50 +252,44 @@ P4CorePsa::EventDrivenEgressDequeue(uint32_t port)
     // ---- Run the PSA egress pipeline ----
     NS_LOG_FUNCTION("PSA egress processing for dequeued packet");
     bm::PHV* phv = bm_packet->get_phv();
+    const ProgramObjects& p = Program(phv);
 
     phv->reset();
-    phv->get_field("psa_egress_parser_input_metadata.egress_port").set(out_port);
-    phv->get_field("psa_egress_input_metadata.egress_timestamp").set(GetTimeStamp());
+    p.egParserPort.In(phv).set(out_port);
+    p.egTimestamp.In(phv).set(GetTimeStamp());
 
-    bm::Parser* parser = this->get_parser("egress_parser");
-    parser->parse(bm_packet.get());
+    p.egressParser->parse(bm_packet.get());
 
-    phv->get_field("psa_egress_input_metadata.egress_port")
-        .set(phv->get_field("psa_egress_parser_input_metadata.egress_port"));
-    phv->get_field("psa_egress_input_metadata.packet_path")
-        .set(phv->get_field("psa_egress_parser_input_metadata.packet_path"));
-    phv->get_field("psa_egress_input_metadata.parser_error").set(bm_packet->get_error_code().get());
+    p.egPort.In(phv).set(p.egParserPort.In(phv));
+    p.egPath.In(phv).set(p.egParserPath.In(phv));
+    p.egParserError.In(phv).set(bm_packet->get_error_code().get());
 
-    phv->get_field("psa_egress_output_metadata.clone").set(0);
-    phv->get_field("psa_egress_output_metadata.drop").set(0);
+    p.egOutClone.In(phv).set(0);
+    p.egOutDrop.In(phv).set(0);
 
     // What the scheduler tells the egress (GetOutputFields()): after the egress
     // parser, which may write the user metadata, so the egress control sees it
-    for (size_t i = 0; i < m_outputFields.size(); i++)
+    for (size_t i = 0; i < p.outputFields.size(); i++)
     {
-        if (!m_outputFields[i].empty())
+        if (p.outputFields[i].Exists())
         {
-            phv->get_field(m_outputFields[i]).set(info.fields[i]);
+            p.outputFields[i].In(phv).set(info.fields[i]);
         }
     }
 
-    bm::Pipeline* egress_mau = this->get_pipeline("egress");
-    egress_mau->apply(bm_packet.get());
+    p.egress->apply(bm_packet.get());
     bm_packet->reset_exit();
 
-    phv->get_field("psa_egress_deparser_input_metadata.egress_port")
-        .set(phv->get_field("psa_egress_parser_input_metadata.egress_port"));
+    p.egDeparserPort.In(phv).set(p.egParserPort.In(phv));
 
-    bm::Deparser* deparser = this->get_deparser("egress_deparser");
-    deparser->deparse(bm_packet.get());
+    p.egressDeparser->deparse(bm_packet.get());
 
     // EGRESS CLONING
-    auto clone = phv->get_field("psa_egress_output_metadata.clone").get_uint();
+    auto clone = p.egOutClone.In(phv).get_uint();
     if (clone)
     {
         MirroringSessionConfig config;
-        auto clone_session_id =
-            phv->get_field("psa_egress_output_metadata.clone_session_id").get<int>();
+        auto clone_session_id = p.egOutSession.In(phv).get<int>();
         bool configured = GetMirroringSession(clone_session_id, &config);
         // The clone goes back into the egress queues: without end, no clone
         if (configured && CountReentry(*bm_packet))
@@ -308,8 +302,7 @@ P4CorePsa::EventDrivenEgressDequeue(uint32_t port)
                                       packet_copy->get_data_size());
             auto phv_copy = packet_copy->get_phv();
             phv_copy->reset_metadata();
-            phv_copy->get_field("psa_egress_parser_input_metadata.packet_path")
-                .set(PACKET_PATH_CLONE_E2E);
+            p.egParserPath.In(phv_copy).set(PACKET_PATH_CLONE_E2E);
             if (config.mgid_valid)
                 MultiCastPacket(packet_copy.get(), config.mgid, PACKET_PATH_CLONE_E2E, 0);
             if (config.egress_port_valid)
@@ -323,7 +316,7 @@ P4CorePsa::EventDrivenEgressDequeue(uint32_t port)
     }
 
     // DROP
-    auto drop = phv->get_field("psa_egress_output_metadata.drop").get_uint();
+    auto drop = p.egOutDrop.In(phv).get_uint();
     if (drop)
     {
         NS_LOG_DEBUG("PSA: dropping packet at end of egress");
@@ -344,9 +337,8 @@ P4CorePsa::EventDrivenEgressDequeue(uint32_t port)
         phv->reset();
         phv->reset_header_stacks();
         phv->reset_metadata();
-        phv->get_field("psa_ingress_parser_input_metadata.ingress_port").set(PSA_PORT_RECIRCULATE);
-        phv->get_field("psa_ingress_parser_input_metadata.packet_path")
-            .set(PACKET_PATH_RECIRCULATE);
+        p.igParserPort.In(phv).set(PSA_PORT_RECIRCULATE);
+        p.igParserPath.In(phv).set(PACKET_PATH_RECIRCULATE);
         if (!AdmitToIngress(std::move(bm_packet)))
         {
             NS_LOG_WARN("Input buffer full, recirculated packet dropped");
@@ -468,6 +460,81 @@ P4CorePsa::swap_notify_()
 }
 
 void
+P4CorePsa::ProgramSwapped()
+{
+    m_program.found = false; // the new program has other objects and another PHV
+}
+
+const P4CorePsa::ProgramObjects&
+P4CorePsa::Program(bm::PHV* phv)
+{
+    if (m_program.found)
+    {
+        // Every PHV until the next swap is the program's (ProgramSwapped())
+        NS_ASSERT_MSG(phv->num_headers() == m_program.headers,
+                      "a PHV of another program: the program changed without ProgramSwapped()");
+        return m_program;
+    }
+    // Once per program: at the first packet after the start and after a swap
+    // (ProgramSwapped(), which swaps only when the switch holds no packet, so
+    // every PHV from then on is the new program's)
+    ProgramObjects p;
+    p.ingressParser = get_parser("ingress_parser");
+    p.ingress = get_pipeline("ingress");
+    p.ingressDeparser = get_deparser("ingress_deparser");
+    p.egressParser = get_parser("egress_parser");
+    p.egress = get_pipeline("egress");
+    p.egressDeparser = get_deparser("egress_deparser");
+    // The constructor makes BMv2 require these of every PSA program
+    const std::pair<const char*, PhvField ProgramObjects::*> required[] = {
+        {"psa_ingress_parser_input_metadata.ingress_port", &ProgramObjects::igParserPort},
+        {"psa_ingress_parser_input_metadata.packet_path", &ProgramObjects::igParserPath},
+        {"psa_ingress_input_metadata.ingress_port", &ProgramObjects::igPort},
+        {"psa_ingress_input_metadata.packet_path", &ProgramObjects::igPath},
+        {"psa_ingress_input_metadata.ingress_timestamp", &ProgramObjects::igTimestamp},
+        {"psa_ingress_input_metadata.parser_error", &ProgramObjects::igParserError},
+        {"psa_ingress_output_metadata.class_of_service", &ProgramObjects::igOutCos},
+        {"psa_ingress_output_metadata.clone", &ProgramObjects::igOutClone},
+        {"psa_ingress_output_metadata.clone_session_id", &ProgramObjects::igOutSession},
+        {"psa_ingress_output_metadata.drop", &ProgramObjects::igOutDrop},
+        {"psa_ingress_output_metadata.resubmit", &ProgramObjects::igOutResubmit},
+        {"psa_ingress_output_metadata.multicast_group", &ProgramObjects::igOutGroup},
+        {"psa_ingress_output_metadata.egress_port", &ProgramObjects::igOutPort},
+        {"psa_egress_parser_input_metadata.egress_port", &ProgramObjects::egParserPort},
+        {"psa_egress_parser_input_metadata.packet_path", &ProgramObjects::egParserPath},
+        {"psa_egress_input_metadata.class_of_service", &ProgramObjects::egCos},
+        {"psa_egress_input_metadata.egress_port", &ProgramObjects::egPort},
+        {"psa_egress_input_metadata.packet_path", &ProgramObjects::egPath},
+        {"psa_egress_input_metadata.instance", &ProgramObjects::egInstance},
+        {"psa_egress_input_metadata.egress_timestamp", &ProgramObjects::egTimestamp},
+        {"psa_egress_input_metadata.parser_error", &ProgramObjects::egParserError},
+        {"psa_egress_output_metadata.clone", &ProgramObjects::egOutClone},
+        {"psa_egress_output_metadata.clone_session_id", &ProgramObjects::egOutSession},
+        {"psa_egress_output_metadata.drop", &ProgramObjects::egOutDrop},
+        {"psa_egress_deparser_input_metadata.egress_port", &ProgramObjects::egDeparserPort}};
+    for (const auto& [name, field] : required)
+    {
+        p.*field = Required(FindField(phv, name), name);
+    }
+    p.priority = FindField(phv, "intrinsic_metadata.priority");
+    // The scheduler's fields; StartQueueScheduler() found the names
+    for (const std::string& name : m_inputFields)
+    {
+        p.inputFields.push_back(name.empty() ? PhvField{} : Required(FindField(phv, name), name));
+    }
+    for (const std::string& name : m_outputFields)
+    {
+        p.outputFields.push_back(name.empty() ? PhvField{} : Required(FindField(phv, name), name));
+    }
+    p.found = true;
+    p.headers = phv->num_headers();
+    m_program = std::move(p);
+    NS_LOG_INFO("PSA switch ID " << m_p4SwitchId
+                                 << ": found the fields and objects of the program");
+    return m_program;
+}
+
+void
 P4CorePsa::reset_target_state_()
 {
     NS_LOG_DEBUG("Resetting simple_switch target-specific state");
@@ -499,8 +566,9 @@ P4CorePsa::ReceivePacket(Ptr<Packet> packetIn,
     RegisterAccess::set_ns_address(bm_packet.get(), addr_index);
 
     // TODO use appropriate enum member from JSON
-    phv->get_field("psa_ingress_parser_input_metadata.packet_path").set(PACKET_PATH_NORMAL);
-    phv->get_field("psa_ingress_parser_input_metadata.ingress_port").set(inPort);
+    const ProgramObjects& p = Program(phv);
+    p.igParserPath.In(phv).set(PACKET_PATH_NORMAL);
+    p.igParserPort.In(phv).set(inPort);
 
     // using packet register 0 to store length, this register will be updated for
     // each add_header / remove_header primitive call
@@ -527,10 +595,9 @@ P4CorePsa::EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet
     packet->set_egress_port(egress_port);
 
     bm::PHV* phv = packet->get_phv();
+    const ProgramObjects& p = Program(phv);
 
-    auto priority = phv->has_field("intrinsic_metadata.priority")
-                        ? phv->get_field("intrinsic_metadata.priority").get<size_t>()
-                        : 0u;
+    auto priority = p.priority.Exists() ? p.priority.In(phv).get<size_t>() : 0u;
     if (priority >= m_nbQueuesPerPort)
     {
         NS_LOG_ERROR("Priority out of range, dropping packet");
@@ -549,11 +616,11 @@ P4CorePsa::EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet
     meta.priority = static_cast<uint32_t>(m_nbQueuesPerPort - 1 - priority);
     meta.timestamp = GetTimeStamp();
     meta.bytes = static_cast<uint32_t>(packet->get_register(RegisterAccess::PACKET_LENGTH_REG_IDX));
-    for (size_t i = 0; i < m_inputFields.size(); i++)
+    for (size_t i = 0; i < p.inputFields.size(); i++)
     {
-        if (!m_inputFields[i].empty())
+        if (p.inputFields[i].Exists())
         {
-            meta.fields[i] = phv->get_field(m_inputFields[i]).get<uint64_t>();
+            meta.fields[i] = p.inputFields[i].In(phv).get<uint64_t>();
         }
     }
 
@@ -606,8 +673,9 @@ P4CorePsa::HandleIngressPipeline()
         return;
 
     bm::PHV* phv = bm_packet->get_phv();
+    const ProgramObjects& p = Program(phv);
 
-    auto ingress_port = phv->get_field("psa_ingress_parser_input_metadata.ingress_port").get_uint();
+    auto ingress_port = p.igParserPort.In(phv).get_uint();
 
     NS_LOG_INFO("Processing packet from port "
                 << ingress_port << ", Packet ID: " << bm_packet->get_packet_id()
@@ -627,45 +695,38 @@ P4CorePsa::HandleIngressPipeline()
     // ingress_timestamp should be the time near when the packet began
     // ingress processing.  This one place for assigning a value to
     // ingress_timestamp covers all cases.
-    phv->get_field("psa_ingress_input_metadata.ingress_timestamp").set(GetTimeStamp());
+    p.igTimestamp.In(phv).set(GetTimeStamp());
 
-    bm::Parser* parser = this->get_parser("ingress_parser");
     // With a target profile: what the packet does here sets when it reaches the queues
     IngressPass pass(*this, *bm_packet, "ingress_parser", "ingress");
-    parser->parse(bm_packet.get());
+    p.ingressParser->parse(bm_packet.get());
 
     // pass relevant values from ingress parser
     // ingress_timestamp is already set above
-    phv->get_field("psa_ingress_input_metadata.ingress_port")
-        .set(phv->get_field("psa_ingress_parser_input_metadata.ingress_port"));
-    phv->get_field("psa_ingress_input_metadata.packet_path")
-        .set(phv->get_field("psa_ingress_parser_input_metadata.packet_path"));
-    phv->get_field("psa_ingress_input_metadata.parser_error")
-        .set(bm_packet->get_error_code().get());
+    p.igPort.In(phv).set(p.igParserPort.In(phv));
+    p.igPath.In(phv).set(p.igParserPath.In(phv));
+    p.igParserError.In(phv).set(bm_packet->get_error_code().get());
 
     // set default metadata values according to PSA specification
-    phv->get_field("psa_ingress_output_metadata.class_of_service").set(0);
-    phv->get_field("psa_ingress_output_metadata.clone").set(0);
-    phv->get_field("psa_ingress_output_metadata.drop").set(1);
-    phv->get_field("psa_ingress_output_metadata.resubmit").set(0);
-    phv->get_field("psa_ingress_output_metadata.multicast_group").set(0);
+    p.igOutCos.In(phv).set(0);
+    p.igOutClone.In(phv).set(0);
+    p.igOutDrop.In(phv).set(1);
+    p.igOutResubmit.In(phv).set(0);
+    p.igOutGroup.In(phv).set(0);
 
-    bm::Pipeline* ingress_mau = this->get_pipeline("ingress");
-    ingress_mau->apply(bm_packet.get());
+    p.ingress->apply(bm_packet.get());
     pass.IngressDone();
     bm_packet->reset_exit();
 
-    const auto& f_ig_cos = phv->get_field("psa_ingress_output_metadata.class_of_service");
-    const auto ig_cos = f_ig_cos.get_uint();
+    const auto ig_cos = p.igOutCos.In(phv).get_uint();
 
     // ingress cloning - each cloned packet is a copy of the packet as it entered the ingress parser
     //                 - dropped packets should still be cloned - do not move below drop
-    auto clone = phv->get_field("psa_ingress_output_metadata.clone").get_uint();
+    auto clone = p.igOutClone.In(phv).get_uint();
     if (clone)
     {
         MirroringSessionConfig config;
-        auto clone_session_id =
-            phv->get_field("psa_ingress_output_metadata.clone_session_id").get<int>();
+        auto clone_session_id = p.igOutSession.In(phv).get<int>();
         auto is_session_configured = GetMirroringSession(clone_session_id, &config);
 
         if (is_session_configured)
@@ -680,8 +741,7 @@ P4CorePsa::HandleIngressPipeline()
             packet_copy->set_register(RegisterAccess::PACKET_LENGTH_REG_IDX, ingress_packet_size);
             auto phv_copy = packet_copy->get_phv();
             phv_copy->reset_metadata();
-            phv_copy->get_field("psa_egress_parser_input_metadata.packet_path")
-                .set(PACKET_PATH_CLONE_I2E);
+            p.egParserPath.In(phv_copy).set(PACKET_PATH_CLONE_I2E);
 
             if (config.mgid_valid)
             {
@@ -710,7 +770,7 @@ P4CorePsa::HandleIngressPipeline()
     }
 
     // drop - packets marked via the ingress_drop action
-    auto drop = phv->get_field("psa_ingress_output_metadata.drop").get_uint();
+    auto drop = p.igOutDrop.In(phv).get_uint();
     if (drop)
     {
         NS_LOG_DEBUG("Dropping packet at the end of ingress");
@@ -719,7 +779,7 @@ P4CorePsa::HandleIngressPipeline()
 
     // resubmit - these packets get immediately resub'd to ingress, and skip
     //            deparsing, do not move below multicast or deparse
-    auto resubmit = phv->get_field("psa_ingress_output_metadata.resubmit").get_uint();
+    auto resubmit = p.igOutResubmit.In(phv).get_uint();
     if (resubmit)
     {
         NS_LOG_DEBUG("Resubmitting packet");
@@ -730,7 +790,7 @@ P4CorePsa::HandleIngressPipeline()
 
         bm_packet->restore_buffer_state(packet_in_state);
         phv->reset_metadata();
-        phv->get_field("psa_ingress_parser_input_metadata.packet_path").set(PACKET_PATH_RESUBMIT);
+        p.igParserPath.In(phv).set(PACKET_PATH_RESUBMIT);
 
         if (!AdmitToIngress(std::move(bm_packet)))
         {
@@ -739,12 +799,9 @@ P4CorePsa::HandleIngressPipeline()
         return;
     }
 
-    bm::Deparser* deparser = this->get_deparser("ingress_deparser");
-    deparser->deparse(bm_packet.get());
+    p.ingressDeparser->deparse(bm_packet.get());
 
-    auto& f_packet_path = phv->get_field("psa_egress_parser_input_metadata.packet_path");
-
-    auto mgid = phv->get_field("psa_ingress_output_metadata.multicast_group").get_uint();
+    auto mgid = p.igOutGroup.In(phv).get_uint();
     if (mgid != 0)
     {
         //   BMLOG_DEBUG_PKT (*bm_packet, "Multicast requested for packet with multicast group {}",
@@ -755,14 +812,12 @@ P4CorePsa::HandleIngressPipeline()
         return;
     }
 
-    auto& f_instance = phv->get_field("psa_egress_input_metadata.instance");
-    auto& f_eg_cos = phv->get_field("psa_egress_input_metadata.class_of_service");
-    f_instance.set(0);
+    p.egInstance.In(phv).set(0);
     // TODO use appropriate enum member from JSON
-    f_eg_cos.set(ig_cos);
+    p.egCos.In(phv).set(ig_cos);
 
-    f_packet_path.set(PACKET_PATH_NORMAL_UNICAST);
-    auto egress_port = phv->get_field("psa_ingress_output_metadata.egress_port").get<uint32_t>();
+    p.egParserPath.In(phv).set(PACKET_PATH_NORMAL_UNICAST);
+    auto egress_port = p.igOutPort.In(phv).get<uint32_t>();
 
     NS_LOG_DEBUG("Egress port is " << egress_port);
     Enqueue(egress_port, std::move(bm_packet));
@@ -793,9 +848,10 @@ P4CorePsa::MultiCastPacket(bm::Packet* packet,
 {
     auto phv = packet->get_phv();
     const auto pre_out = m_pre->replicate({mgid});
-    auto& f_eg_cos = phv->get_field("psa_egress_input_metadata.class_of_service");
-    auto& f_instance = phv->get_field("psa_egress_input_metadata.instance");
-    auto& f_packet_path = phv->get_field("psa_egress_parser_input_metadata.packet_path");
+    const ProgramObjects& p = Program(phv);
+    auto& f_eg_cos = p.egCos.In(phv);
+    auto& f_instance = p.egInstance.In(phv);
+    auto& f_packet_path = p.egParserPath.In(phv);
     auto packet_size = packet->get_register(RegisterAccess::PACKET_LENGTH_REG_IDX);
     for (const auto& out : pre_out)
     {

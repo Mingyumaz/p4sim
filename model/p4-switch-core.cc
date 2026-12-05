@@ -59,6 +59,7 @@
 #include <sstream>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <type_traits>
@@ -433,6 +434,78 @@ class LoadingSwitchScope
   private:
     P4SwitchCore* m_previous; ///< the switch marked before
 };
+
+/// The file descriptors that a switch keeps open, and those that its Thrift
+/// server adds
+constexpr int SWITCH_FILE_DESCRIPTORS = 3;
+constexpr int THRIFT_FILE_DESCRIPTORS = 5;
+
+/**
+ * Check that \p needed more file descriptors fit under the limit of open files
+ * of the process. BMv2 ends the process when it cannot open one, with a message
+ * about a nanomsg address only. The first call raises the soft limit to the
+ * hard limit: with the usual soft limit of 1024, about 330 switches would fit.
+ * @param needed the descriptors that the caller opens next
+ * @return an empty string, or why they do not fit
+ */
+std::string
+CheckFileDescriptors(int needed)
+{
+    static bool raised = false;
+    rlimit limit{};
+    if (getrlimit(RLIMIT_NOFILE, &limit) != 0)
+    {
+        return "";
+    }
+    if (!raised)
+    {
+        raised = true;
+        const rlim_t soft = limit.rlim_cur;
+        if (soft < limit.rlim_max)
+        {
+            limit.rlim_cur = limit.rlim_max;
+            if (setrlimit(RLIMIT_NOFILE, &limit) == 0)
+            {
+                NS_LOG_INFO("Raised the soft limit of open files from " << soft << " to "
+                                                                        << limit.rlim_cur);
+            }
+            else
+            {
+                limit.rlim_cur = soft;
+            }
+        }
+    }
+    if (limit.rlim_cur == RLIM_INFINITY)
+    {
+        return "";
+    }
+    // The open descriptors: /proc/self/fd lists them, and the one that reads it
+    std::error_code error;
+    std::filesystem::directory_iterator it("/proc/self/fd", error);
+    rlim_t open = 0;
+    for (; !error && it != std::filesystem::directory_iterator(); it.increment(error))
+    {
+        open++;
+    }
+    if (error || open == 0)
+    {
+        return "";
+    }
+    open--;
+    if (open + needed <= limit.rlim_cur)
+    {
+        return "";
+    }
+    std::ostringstream reason;
+    reason << "too many open files: the process has " << open << " of the " << limit.rlim_cur
+           << " file descriptors that it may open, and needs " << needed
+           << " more. Each switch keeps " << SWITCH_FILE_DESCRIPTORS << " open, "
+           << SWITCH_FILE_DESCRIPTORS + THRIFT_FILE_DESCRIPTORS
+           << " with its Thrift server. P4sim raises the soft limit to the hard "
+              "limit (ulimit -Hn); raise the hard limit (as root, e.g. in "
+              "/etc/security/limits.conf) or simulate fewer switches.";
+    return reason.str();
+}
 
 } // namespace
 
@@ -1478,6 +1551,10 @@ P4SwitchCore::InitializeSwitchFromP4Json(const std::string& jsonPath)
                        deviceIndex};
     m_randomEngine.seed(seed);
 
+    // Its descriptors, and the program's file while BMv2 reads it
+    std::string files = CheckFileDescriptors(SWITCH_FILE_DESCRIPTORS + 1);
+    NS_ABORT_MSG_IF(!files.empty(), "Switch ID " << m_p4SwitchId << ": " << files);
+
     // Initialize the switch, with a device manager without ports (NoPortsDevMgr).
     // BMv2 creates the primitives and externs of the program now (see
     // LoadingRandomEngine()).
@@ -1646,6 +1723,8 @@ P4SwitchCore::StartThriftServer()
     NS_ABORT_MSG_IF(m_thriftPort == 0,
                     "Switch ID " << m_p4SwitchId
                                  << ": StartThriftServer() before InitializeSwitchFromP4Json()");
+    std::string files = CheckFileDescriptors(THRIFT_FILE_DESCRIPTORS);
+    NS_ABORT_MSG_IF(!files.empty(), "Switch ID " << m_p4SwitchId << ": " << files);
     m_thriftServerStarted = true;
     int port = get_runtime_port();
     // The server thread points bm_runtime::processor_ to its processor, registers
@@ -1940,6 +2019,39 @@ P4SwitchCore::swap_notify_()
 void
 P4SwitchCore::ProgramSwapped()
 {
+}
+
+P4SwitchCore::PhvField
+P4SwitchCore::FindField(bm::PHV* phv, const std::string& name)
+{
+    PhvField found;
+    if (name.empty() || !phv->has_field(name))
+    {
+        return found;
+    }
+    // The name may be an alias (intrinsic_metadata.ingress_global_timestamp is
+    // standard_metadata.ingress_global_timestamp): find the field's header
+    const bm::Field& field = phv->get_field(name);
+    int index = 0;
+    for (auto it = phv->header_begin(); it != phv->header_end(); ++it, ++index)
+    {
+        int offset = it->get_field_offset(field);
+        if (offset >= 0)
+        {
+            found.header = index;
+            found.offset = offset;
+            return found;
+        }
+    }
+    return found;
+}
+
+P4SwitchCore::PhvField
+P4SwitchCore::Required(PhvField field, std::string_view name) const
+{
+    NS_ABORT_MSG_IF(!field.Exists(),
+                    "Switch ID " << m_p4SwitchId << ": the P4 program has no field " << name);
+    return field;
 }
 
 void

@@ -123,10 +123,11 @@ P4CorePipeline::ReceivePacket(Ptr<Packet> packetIn,
     RegisterAccess::clear_all(bm_packet.get());
     RegisterAccess::set_ns_protocol(bm_packet.get(), protocol);
     RegisterAccess::set_ns_address(bm_packet.get(), GetAddressIndex(destination));
-    phv->get_field("standard_metadata.ingress_port").set(inPort);
+    const ProgramObjects& p = Program(phv);
+    p.ingressPort.In(phv).set(inPort);
     bm_packet->set_register(RegisterAccess::PACKET_LENGTH_REG_IDX, len);
-    phv->get_field("standard_metadata.packet_length").set(len);
-    phv->get_field("standard_metadata.instance_type").set(PKT_INSTANCE_TYPE_NORMAL);
+    p.packetLength.In(phv).set(len);
+    p.instanceType.In(phv).set(PKT_INSTANCE_TYPE_NORMAL);
 
     Process(std::move(bm_packet));
     return 0;
@@ -162,8 +163,7 @@ P4CorePipeline::RunIngress(std::unique_ptr<bm::Packet>&& packet)
         return;
     }
     bm::PHV* phv = packet->get_phv();
-    bm::Parser* parser = this->get_parser("parser");
-    bm::Pipeline* ingress_mau = this->get_pipeline("ingress");
+    const ProgramObjects& p = Program(phv);
 
     const uint32_t ingress_port = packet->get_ingress_port();
     const auto ingress_packet_size = packet->get_register(RegisterAccess::PACKET_LENGTH_REG_IDX);
@@ -175,19 +175,19 @@ P4CorePipeline::RunIngress(std::unique_ptr<bm::Packet>&& packet)
     // queues; the egress passes below run while the pass lasts, so that their
     // packets leave the pipeline at that time
     IngressPass pass(*this, *packet, "parser", "ingress");
-    parser->parse(packet.get());
-    ingress_mau->apply(packet.get());
+    p.parser->parse(packet.get());
+    p.ingress->apply(packet.get());
     pass.IngressDone();
 
     packet->reset_exit();
-    const uint32_t egress_spec = phv->get_field("standard_metadata.egress_spec").get_uint();
+    const uint32_t egress_spec = p.egressSpec.In(phv).get_uint();
     auto clone_mirror_session_id = RegisterAccess::get_clone_mirror_session_id(packet.get());
     auto clone_field_list = RegisterAccess::get_clone_field_list(packet.get());
     int learn_id = RegisterAccess::get_lf_field_list(packet.get());
     unsigned int mgid = 0u;
-    if (phv->has_field("intrinsic_metadata.mcast_grp"))
+    if (p.mcastGrp.Exists())
     {
-        mgid = phv->get_field("intrinsic_metadata.mcast_grp").get_uint();
+        mgid = p.mcastGrp.In(phv).get_uint();
     }
 
     // INGRESS CLONE, as in simple_switch: a copy of the frame as it arrived,
@@ -208,8 +208,8 @@ P4CorePipeline::RunIngress(std::unique_ptr<bm::Packet>&& packet)
             clone->set_register(RegisterAccess::PACKET_LENGTH_REG_IDX, ingress_packet_size);
             // Parsers can branch on the ingress port (BMv2 issue 795: other
             // standard metadata is not kept)
-            clone->get_phv()->get_field("standard_metadata.ingress_port").set(ingress_port);
-            parser->parse(clone.get());
+            p.ingressPort.In(clone->get_phv()).set(ingress_port);
+            p.parser->parse(clone.get());
             CopyFieldList(*packet, clone.get(), PKT_INSTANCE_TYPE_INGRESS_CLONE, clone_field_list);
             SendClone(config, std::move(clone));
             packet->restore_buffer_state(packet_out_state);
@@ -234,14 +234,14 @@ P4CorePipeline::RunIngress(std::unique_ptr<bm::Packet>&& packet)
         CopyFieldList(*packet, copy.get(), PKT_INSTANCE_TYPE_RESUBMIT, resubmit_flag);
         RegisterAccess::clear_all(copy.get());
         copy->set_register(RegisterAccess::PACKET_LENGTH_REG_IDX, ingress_packet_size);
-        copy->get_phv()->get_field("standard_metadata.packet_length").set(ingress_packet_size);
+        p.packetLength.In(copy->get_phv()).set(ingress_packet_size);
         m_toIngress.push_back(std::move(copy));
     }
     // MULTICAST: one copy per port of the group; the packet itself goes nowhere
     else if (mgid != 0)
     {
         NS_LOG_DEBUG("Multicast to group " << mgid);
-        phv->get_field("standard_metadata.instance_type").set(PKT_INSTANCE_TYPE_REPLICATION);
+        p.instanceType.In(phv).set(PKT_INSTANCE_TYPE_REPLICATION);
         Multicast(packet.get(), mgid);
     }
     // The ingress dropped the packet (mark_to_drop()): no egress, as in simple_switch
@@ -251,7 +251,7 @@ P4CorePipeline::RunIngress(std::unique_ptr<bm::Packet>&& packet)
     }
     else
     {
-        phv->get_field("standard_metadata.instance_type").set(PKT_INSTANCE_TYPE_NORMAL);
+        p.instanceType.In(phv).set(PKT_INSTANCE_TYPE_NORMAL);
         m_toEgress.emplace_back(egress_spec, std::move(packet));
     }
 
@@ -273,16 +273,14 @@ P4CorePipeline::RunEgress(uint32_t port, std::unique_ptr<bm::Packet>&& packet)
         return;
     }
     bm::PHV* phv = packet->get_phv();
-    bm::Pipeline* egress_mau = this->get_pipeline("egress");
-    bm::Deparser* deparser = this->get_deparser("deparser");
+    const ProgramObjects& p = Program(phv);
 
     packet->set_egress_port(port);
-    phv->get_field("standard_metadata.egress_port").set(port);
-    phv->get_field("standard_metadata.egress_spec").set(0);
-    phv->get_field("standard_metadata.packet_length")
-        .set(packet->get_register(RegisterAccess::PACKET_LENGTH_REG_IDX));
+    p.egressPort.In(phv).set(port);
+    p.egressSpec.In(phv).set(0);
+    p.packetLength.In(phv).set(packet->get_register(RegisterAccess::PACKET_LENGTH_REG_IDX));
 
-    egress_mau->apply(packet.get());
+    p.egress->apply(packet.get());
 
     // EGRESS CLONE, as in simple_switch: a copy of the packet as the egress
     // leaves it, with the fields of the field list and the rest of its metadata reset
@@ -307,13 +305,13 @@ P4CorePipeline::RunEgress(uint32_t port, std::unique_ptr<bm::Packet>&& packet)
     }
 
     // The egress dropped the packet (mark_to_drop() sets egress_spec)
-    if (phv->get_field("standard_metadata.egress_spec").get_uint() == m_dropPort)
+    if (p.egressSpec.In(phv).get_uint() == m_dropPort)
     {
         NS_LOG_DEBUG("Packet dropped at the end of the egress");
         return;
     }
 
-    deparser->deparse(packet.get());
+    p.deparser->deparse(packet.get());
 
     // RECIRCULATE: the deparsed packet passes the pipeline again, once the
     // delay of this pass is over, instead of going to its port
@@ -327,7 +325,7 @@ P4CorePipeline::RunEgress(uint32_t port, std::unique_ptr<bm::Packet>&& packet)
         size_t packet_size = copy->get_data_size();
         RegisterAccess::clear_all(copy.get());
         copy->set_register(RegisterAccess::PACKET_LENGTH_REG_IDX, packet_size);
-        copy->get_phv()->get_field("standard_metadata.packet_length").set(packet_size);
+        p.packetLength.In(copy->get_phv()).set(packet_size);
         copy->set_ingress_length(packet_size);
         EnqueueRecirculation(std::move(copy));
         return;
@@ -357,17 +355,15 @@ void
 P4CorePipeline::Multicast(bm::Packet* packet, unsigned int mgid)
 {
     bm::PHV* phv = packet->get_phv();
+    const ProgramObjects& p = Program(phv);
     // As on v1model
-    NS_ABORT_MSG_IF(!phv->has_field("intrinsic_metadata.egress_rid"),
-                    "Switch ID " << m_p4SwitchId
-                                 << ": the P4 program has no field intrinsic_metadata.egress_rid");
-    bm::Field& f_rid = phv->get_field("intrinsic_metadata.egress_rid");
+    bm::Field& f_rid = Required(p.egressRid, "intrinsic_metadata.egress_rid").In(phv);
     // As in simple_switch, the LAG hash of the P4 program (lag_hash in
     // standard_metadata) selects the member port of each LAG in the group
     uint64_t lag_hash = 0;
-    if (phv->has_field("intrinsic_metadata.lag_hash"))
+    if (p.lagHash.Exists())
     {
-        lag_hash = phv->get_field("intrinsic_metadata.lag_hash").get<uint64_t>();
+        lag_hash = p.lagHash.In(phv).get<uint64_t>();
     }
     const auto pre_out = m_pre->replicate({mgid, lag_hash});
     auto packet_size = packet->get_register(RegisterAccess::PACKET_LENGTH_REG_IDX);
@@ -391,7 +387,7 @@ P4CorePipeline::CopyFieldList(const bm::Packet& packet,
     bm::PHV* phv_copy = copy->get_phv();
     phv_copy->reset_metadata();
     this->get_field_list(fieldListId)->copy_fields_between_phvs(phv_copy, packet.get_phv());
-    phv_copy->get_field("standard_metadata.instance_type").set(type);
+    Program(phv_copy).instanceType.In(phv_copy).set(type);
 }
 
 bool
@@ -437,6 +433,52 @@ void
 P4CorePipeline::swap_notify_()
 {
     NS_LOG_FUNCTION("p4_switch has been notified of a config swap");
+}
+
+void
+P4CorePipeline::ProgramSwapped()
+{
+    m_program.found = false; // the new program has other objects and another PHV
+}
+
+const P4CorePipeline::ProgramObjects&
+P4CorePipeline::Program(bm::PHV* phv)
+{
+    if (m_program.found)
+    {
+        // Every PHV until the next swap is the program's (ProgramSwapped())
+        NS_ASSERT_MSG(phv->num_headers() == m_program.headers,
+                      "a PHV of another program: the program changed without ProgramSwapped()");
+        return m_program;
+    }
+    // Once per program: at the first packet after the start and after a swap
+    // (ProgramSwapped(), which swaps only when the switch holds no packet, so
+    // every PHV from then on is the new program's)
+    ProgramObjects p;
+    p.parser = get_parser("parser");
+    p.ingress = get_pipeline("ingress");
+    p.egress = get_pipeline("egress");
+    p.deparser = get_deparser("deparser");
+    // The constructor makes BMv2 require these of every program
+    const std::pair<const char*, PhvField ProgramObjects::*> required[] = {
+        {"standard_metadata.ingress_port", &ProgramObjects::ingressPort},
+        {"standard_metadata.packet_length", &ProgramObjects::packetLength},
+        {"standard_metadata.instance_type", &ProgramObjects::instanceType},
+        {"standard_metadata.egress_spec", &ProgramObjects::egressSpec},
+        {"standard_metadata.egress_port", &ProgramObjects::egressPort}};
+    for (const auto& [name, field] : required)
+    {
+        p.*field = Required(FindField(phv, name), name);
+    }
+    p.mcastGrp = FindField(phv, "intrinsic_metadata.mcast_grp");
+    p.egressRid = FindField(phv, "intrinsic_metadata.egress_rid");
+    p.lagHash = FindField(phv, "intrinsic_metadata.lag_hash");
+    p.found = true;
+    p.headers = phv->num_headers();
+    m_program = std::move(p);
+    NS_LOG_INFO("Pipeline switch ID " << m_p4SwitchId
+                                      << ": found the fields and objects of the program");
+    return m_program;
 }
 
 void

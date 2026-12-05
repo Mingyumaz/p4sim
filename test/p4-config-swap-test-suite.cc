@@ -8,7 +8,12 @@
  * Host 0 sends on a 10 Gbps link and ports 1 and 2 have 1 Gbps links, so frames
  * queue up in the switch. BMv2 swaps only when the switch holds no packet: the
  * frames in the switch leave with the old program, and the frames that arrive
- * meanwhile wait for the swap and then use the new program.
+ * meanwhile wait for the swap and then use the new program. The program swap
+ * has one header more than egress_ports, so the PHV changes with the swap and
+ * the core must find its fields again. PNA and the pipeline core hold no PHV
+ * while frames wait for a port (PNA's output queues hold frames that have left
+ * the pipeline; the pipeline core has no queue), so a swap there takes effect
+ * at once: they are tested with an idle switch.
  */
 
 #include "ns3/core-module.h"
@@ -82,8 +87,9 @@ class ConfigSwapTestCase : public TestCase
   public:
     /**
      * Constructor
-     * \param archName "v1model" or "psa"
-     * \param arch P4SWITCH_ARCH_*
+     * \param archName "v1model", "psa", "pna" or "pipeline" (the pipeline
+     *        core with the v1model programs)
+     * \param arch P4SWITCH_ARCH_* or P4NIC_ARCH_PNA
      * \param busy whether frames are queued in the switch when the swap is asked for
      * \param by how the swap is asked for
      * \param bufferSize TransferBufferSize; 0 leaves the attribute at its default
@@ -101,7 +107,7 @@ class ConfigSwapTestCase : public TestCase
                            "program"
                          : "in an idle switch takes effect at once") +
                    (bufferSize > 0 ? ", also in a transfer buffer" : "")),
-          m_archName(archName),
+          m_programs(archName == "pipeline" ? "v1model" : archName),
           m_arch(arch),
           m_busy(busy),
           m_by(by),
@@ -123,7 +129,7 @@ class ConfigSwapTestCase : public TestCase
     /// Load the new program and ask for the swap
     void Swap();
 
-    std::string m_archName;
+    std::string m_programs; ///< the programs' suffix: v1model, psa or pna
     uint32_t m_arch;
     bool m_busy;
     SwapBy m_by;
@@ -144,7 +150,7 @@ ConfigSwapTestCase::Send(uint32_t k)
 void
 ConfigSwapTestCase::Swap()
 {
-    std::string json = CreateDataDirFilename("p4src/swap/swap_" + m_archName + ".json");
+    std::string json = CreateDataDirFilename("p4src/swap/swap_" + m_programs + ".json");
     P4SwitchCore* core = m_switch->GetCore();
     switch (m_by)
     {
@@ -180,7 +186,7 @@ ConfigSwapTestCase::DoRun()
     m_switch->SetAttribute("P4SwitchArch", UintegerValue(m_arch));
     m_switch->SetAttribute("JsonPath",
                            StringValue(CreateDataDirFilename("p4src/egress_ports/egress_ports_" +
-                                                             m_archName + ".json")));
+                                                             m_programs + ".json")));
     m_switch->SetAttribute("FlowTablePath", StringValue(""));
     m_switch->SetAttribute("EnableSwap", BooleanValue(true));
     m_switch->SetAttribute("BmLogLevel", StringValue("off"));
@@ -211,16 +217,22 @@ ConfigSwapTestCase::DoRun()
 
     // One frame per microsecond. Port 1 takes about 8 us per frame, so in the
     // busy case nine frames still wait in the switch at 20 us; in the idle case
-    // the only frame has left by then.
+    // the only frame has left by then, and the frames after the swap come 10 us
+    // apart, so that none waits for its port (the pipeline core, which has no
+    // queue, would lose it).
     uint32_t nOld = m_busy ? N_OLD : 1;
     for (uint32_t k = 0; k < nOld; k++)
     {
         Simulator::Schedule(MicroSeconds(1 + k), &ConfigSwapTestCase::Send, this, k);
     }
     Simulator::Schedule(MicroSeconds(20), &ConfigSwapTestCase::Swap, this);
+    const uint32_t gap = m_busy ? 1 : 10; // us
     for (uint32_t k = nOld; k < nOld + N_NEW; k++)
     {
-        Simulator::Schedule(MicroSeconds(21 + k - nOld), &ConfigSwapTestCase::Send, this, k);
+        Simulator::Schedule(MicroSeconds(21 + (k - nOld) * gap),
+                            &ConfigSwapTestCase::Send,
+                            this,
+                            k);
     }
     Simulator::Stop(MilliSeconds(10));
     Simulator::Run();
@@ -313,6 +325,10 @@ static class P4ConfigSwapTestSuite : public TestSuite
             new ConfigSwapTestCase("v1model", P4SWITCH_ARCH_V1MODEL, true, SwapBy::CONTROLLER),
             P4SIM_TEST_QUICK);
         AddTestCase(new ConfigSwapTestCase("v1model", P4SWITCH_ARCH_V1MODEL, true, SwapBy::CLI),
+                    P4SIM_TEST_QUICK);
+        AddTestCase(new ConfigSwapTestCase("pna", P4NIC_ARCH_PNA, false, SwapBy::CORE),
+                    P4SIM_TEST_QUICK);
+        AddTestCase(new ConfigSwapTestCase("pipeline", P4SWITCH_ARCH_PIPELINE, false, SwapBy::CORE),
                     P4SIM_TEST_QUICK);
         AddTestCase(new ConfigSwapTestCase("psa", P4SWITCH_ARCH_PSA, true, SwapBy::CORE),
                     P4SIM_TEST_QUICK);

@@ -20,10 +20,12 @@ runtime CLI (`FlowTableLoader` `Cli`) in the same build.
   switches), 28,000 with k=8 (80 switches) and 20,000 with k=16 (320 switches,
   1024 hosts). The instructions per hop stay the same; the CPU waits for memory
   longer, as the state of more switches no longer fits in the caches. Memory: 0.9
-  to 1.5 MB per switch, 484 MB for k=16. Starting the switches takes 0.08 s, 0.4 s
+  to 1.5 MB per switch, 484 MB for k=16 (633 MB since the program's tables hold
+  2048 entries, for k=20). Starting the switches takes 0.08 s, 0.4 s
   and 3.9 s, as P4sim loads the flow tables in the process; the Python runtime CLI
-  that loaded them before took 1.8 s, 12 s and 228 s. k=16 fits in the usual
-  1024 file descriptors.
+  that loaded them before took 1.8 s, 12 s and 228 s. P4sim raises the soft
+  limit of open files to the hard limit, so k=20 (500 switches) runs without
+  `ulimit -n`.
 - **Where the time goes** (default build): BMv2 39 % with one switch and 73 % in a
   fat tree; 9 to 11 % of the time (a quarter to 40 % of the instructions) builds
   BMv2 log messages that are never printed. The hosts' UDP/IP stacks take 36 %
@@ -73,9 +75,9 @@ wall time ≈ start-up + packets sent × switch hops per packet × time per hop
 - **What carries over to other machines.** The simulation runs on one CPU core,
   so the speed of a single core sets the pace; large networks also depend on the
   CPU cache (the cycles per hop double from k=4 to k=8). Memory rarely limits
-  (about 1 MB per switch), nor do open files: a switch keeps 3 open, so about 330
-  switches fit under the usual `ulimit -n` of 1024 (8 per switch, about 120
-  switches, once the runtime CLI has run on them). The ratios hold roughly
+  (1 to 2 MB per switch), nor do open files: a switch keeps 3 open (8 once the
+  runtime CLI has run on it), and P4sim raises the soft limit of open files to
+  the hard limit, usually 524288. The ratios hold roughly
   everywhere: a P4 switch costs about twice an ns-3 bridge, and CSMA bridge ports
   about 30 % more than switched-Ethernet ports.
 
@@ -88,6 +90,12 @@ wall time ≈ start-up + packets sent × switch hops per packet × time per hop
 | ns-3 | ns-3.39, build profile `default` (`-O2 -g`, `NS_LOG` and `NS_ASSERT` compiled in), unless stated |
 | BMv2 | 1.15.8 as released (without the log patch), `./configure --with-thrift` (`-g -O2`, logging macros and event logger on), unless stated |
 | Runs | each configuration 3 times, the runs of all configurations taking turns; the tables give the median |
+
+The measurements of December 2026 (the cores other than v1model, k=20) ran on
+another machine: an AMD Ryzen 9 9950X3D (16 cores, 32 threads), in a container
+of this repository's `Dockerfile` (BMv2 with the log and meter-clock patches)
+with `--cpus=12.8`. Its rates are about three times those of the tables below,
+so only the ratios measured there are comparable.
 
 Wall-clock rates depend on the clock of the CPU, and a laptop CPU runs much slower
 when other cores are busy: during the measurements another container sometimes
@@ -117,7 +125,10 @@ P4sim 2.0), `bridge` (bridge ports over CSMA) or, for one switch, `ns3` (ns-3's
 frames of `--frameSize` bytes (FCS included) at `--load` times the Ethernet
 packet rate of its 10 Gbps link (preamble and gap included; 1.0 saturates the
 link: 14.88 million 64-byte frames per second). One packet per flow before the
-traffic resolves ARP. The program measures three phases:
+traffic resolves ARP. `--arch` selects the core: `v1model` (the default),
+`pipeline`, `psa` or `pna`; PSA and PNA need `--topo=single` and run
+`benchmark_psa` and `benchmark_pna`, the tables of `simple_v1model` in those
+architectures. The program measures three phases:
 
 | Phase | What |
 |---|---|
@@ -133,6 +144,7 @@ and prints the tables:
 ```bash
 python3 contrib/p4sim/utils/benchmark.py            # one switch, fat trees k=4 and 8 (about 15 min)
 python3 contrib/p4sim/utils/benchmark.py --quick    # one run each, short
+python3 contrib/p4sim/utils/benchmark.py --sets cores   # one switch with each core
 python3 contrib/p4sim/utils/benchmark.py --sets fattree \
     --extra=--ns3::P4SwitchNetDevice::FlowTableLoader=Cli   # flow tables in the runtime CLI
 ./ns3 run "p4-benchmark --topo=fattree --k=8 --ports=bridge --load=0.1 --packets=2000"
@@ -206,14 +218,22 @@ and 2.84 s, k=8: 29.7 s and 25.8 s, k=16: 36.0 s and 33.9 s).
   machine): one switch 0.103 s → 0.004 s, k=4 2.37 s → 0.079 s, k=8 15.0 s →
   0.39 s, k=16 246 s → 4.8 s.
 - **Memory** grows by 0.9 MB per switch for k=4 and k=8 and by 1.5 MB for k=16,
-  whose tables are 8 times larger.
+  whose tables are 8 times larger. The program's tables have one entry per host,
+  and BMv2 allocates all entries of a table when it loads the program, about 150
+  bytes each. Since December 2026 they hold 2048 entries instead of 1024, enough
+  for the 2000 hosts of k=20: k=16 then takes 633 MB instead of 484 MB, and k=20
+  1.26 GB (on the machine of December 2026).
 - **File descriptors.** Each switch keeps 3 open and one thread. A switch whose
   Thrift server runs (`StartThriftServer`, `FlowTableLoader` `Cli`, or a flow
   table that needs the CLI) keeps 8, with the sockets of the server, and two
-  threads. With the usual limit of 1024 descriptors (`ulimit -n`), a simulation
-  has room for about 330 switches, or about 120 with the CLI: k=16 runs within
-  the limit, but stops with "Too many open files" with the CLI unless the limit
-  is raised (`ulimit -n 65536`).
+  threads. The usual soft limit of 1024 descriptors (`ulimit -n`) would leave
+  room for about 330 switches, or about 120 with the CLI. When the first switch
+  starts, P4sim raises the soft limit to the hard limit (usually 524288). A
+  switch that does not fit under it stops the simulation with the numbers
+  ("too many open files: the process has 1023 of the 1024 file descriptors that
+  it may open, ..."), where BMv2 would end it with a message about a nanomsg
+  address only. With `ulimit -Sn 1024`, k=20 (500 switches, 2000 hosts) started
+  in 3.3 s; before, BMv2 ended it at about the 340th switch.
 
 ## Where the time goes
 
@@ -248,8 +268,14 @@ the C and C++ libraries (`malloc`, `memcpy`, `std::string`, ...) and in ns-3's
   turns with the version before, the same traffic: one switch (200,000 packets)
   4.10 s → 3.85 s (6.6 %), a k=4 fat tree 2.75 s → 2.45 s (12 %), k=8
   2.79 s → 2.44 s (14 %): more than the 3 to 4 % of the profile, as the large
-  networks also lose cache misses. The PSA, PNA and pipeline cores still look
-  them up by name.
+  networks also lose cache misses. The PSA, PNA and pipeline cores do the same
+  since December 2026 (again after a swap, also when the new program's PHV has
+  other headers). Received packets per wall-clock second with one switch
+  (64-byte frames, 200,000 packets, median of 3 runs, `--sets cores`, on the
+  machine of December 2026): PSA 106,300 → 116,600 (+9.7 %), pipeline
+  149,800 → 156,100 (+4.2 %), PNA 145,900 → 149,200 (+2.3 %), v1model
+  unchanged (143,200 and 143,400); fat trees of the pipeline core with bridge
+  ports +5.5 % (k=4) and +4.9 % (k=8).
 - **P4sim's glue** has no single hot spot: the largest items are the
   switched-Ethernet channel (4 %), the egress dequeue (1 %), `Receive()` (1 %)
   and `ConvertToBmPacket()` (1 to 2 %), which allocates and copies each frame
@@ -346,12 +372,11 @@ Ranked by gain for the cost.
 | 1 | For long or large runs, configure ns-3 with `--build-profile=optimized` (or `release`) | one switch 1.7 times as fast, fat trees 1.1 to 1.2 times | one configure; no `NS_LOG` output |
 | 2 | Make BMv2's log macros check the level before they build their message. Done where `install.sh` and the `Dockerfile` build BMv2 (`patches/bmv2-log-level-check.patch`); upstream proposal pending | the effect of `--disable-logging-macros` without losing `BmLogLevel`: in the default build 23 to 40 % of the instructions, 1.4 to 1.7 times the speed | a BMv2 rebuild for a BMv2 installed otherwise |
 | 3 | Done: flow tables load in the process (`FlowTableLoader` `Auto`, the default) instead of one Python CLI per switch | init of k=16 from 228 s to 3.9 s, k=8 from 12 s to 0.4 s; 3 file descriptors per switch instead of 8 | – |
-| 4 | Raise the soft limit of open files to the hard limit when switches start | more than about 330 switches (120 with the runtime CLI) without `ulimit -n` | a few lines |
-| 5 | Done for v1model: the core finds the PHV fields and P4 objects it uses once per program | one switch 6.6 %, fat trees 12 % (k=4) and 14 % (k=8) | – |
+| 4 | Done: the soft limit of open files rises to the hard limit when the first switch starts | more than about 330 switches (120 with the runtime CLI) without `ulimit -n`; k=20 runs | – |
+| 5 | Done: the cores find the PHV fields and P4 objects they use once per program | v1model: one switch 6.6 %, fat trees 12 % (k=4) and 14 % (k=8); one switch with PSA 9.7 %, the pipeline core 4.2 %, PNA 2.3 % | – |
 | 6 | Use switched-Ethernet ports instead of CSMA bridge ports | 25 to 30 % per packet; no CSMA losses at line rate | a choice in the user's script |
 | – | BMv2 `-O3`, `--disable-elogger` | none | – |
 
 A BMv2 without the patch (an earlier image or `install.sh`, p4lang/tutorials)
 works as before, without the gain of 2: build the image again, or run
 `install.sh` again (`BMV2_REBUILD=1` for a BMv2 that it did not build).
-doc/TODO.md lists 4 and 5 with their shares.

@@ -9,6 +9,7 @@ Run it from the top folder of ns-3, after ./ns3 build:
     python3 contrib/p4sim/utils/benchmark.py                  # one switch and fat trees
     python3 contrib/p4sim/utils/benchmark.py --quick          # a short check
     python3 contrib/p4sim/utils/benchmark.py --sets fattree --k 4 8 16
+    python3 contrib/p4sim/utils/benchmark.py --sets cores     # v1model, pipeline, PSA, PNA
 
 Each configuration runs --repeat times (default 3); the table shows the median of
 each column. doc/performance.md explains the measurements and gives results.
@@ -43,6 +44,12 @@ def configurations(args):
                     f"1 switch, {ports}, {frame} B",
                     f"--ports={ports} --frameSize={frame} --packets={args.packets}",
                 )
+    if "cores" in args.sets:
+        for arch in ("v1model", "pipeline", "psa", "pna"):
+            yield (
+                f"1 switch, eth, {arch}, 64 B",
+                f"--arch={arch} --frameSize=64 --packets={args.packets}",
+            )
     if "hosts" in args.sets:
         for hosts in (2, 4, 8, 16):
             yield (
@@ -82,7 +89,7 @@ def run(ns3, arguments, timeout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sets", nargs="+", default=["switch", "fattree"],
-                        choices=["switch", "hosts", "fattree"])
+                        choices=["switch", "cores", "hosts", "fattree"])
     parser.add_argument("--packets", type=int, default=200000,
                         help="packets of the one flow of one switch (default 200000)")
     parser.add_argument("--k", type=int, nargs="+", default=[4, 8],

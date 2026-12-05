@@ -21,6 +21,13 @@
  *   bridge  bridge ports over CSMA links (P4Helper::Install(node, devices))
  *   ns3     single topology only: ns-3's BridgeNetDevice over CSMA, without P4 (baseline)
  *
+ * --arch selects the core of the switches:
+ *   v1model   the default
+ *   pipeline  the pipeline core, with the same v1model programs
+ *   psa, pna  single topology only: p4src/benchmark/benchmark_psa and benchmark_pna,
+ *             which have the tables and actions of simple_v1model, so the same flow
+ *             table serves
+ *
  * Each sender sends --packets UDP packets in Ethernet frames of --frameSize bytes (FCS
  * included) at --load times the Ethernet packet rate of the link (preamble and
  * interframe gap included): 1.0 saturates the sender's link. One packet per flow
@@ -56,6 +63,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <sys/resource.h>
 
 using namespace ns3;
@@ -136,6 +144,7 @@ main(int argc, char* argv[])
 {
     std::string topo = "single";
     std::string ports = "eth";
+    std::string arch = "v1model";
     uint32_t nHosts = 2;
     uint32_t k = 4;
     uint32_t frameSize = 64;
@@ -149,6 +158,7 @@ main(int argc, char* argv[])
     CommandLine cmd(__FILE__);
     cmd.AddValue("topo", "single (one switch) or fattree", topo);
     cmd.AddValue("ports", "eth (switched-Ethernet), bridge (CSMA) or ns3 (no P4)", ports);
+    cmd.AddValue("arch", "v1model, pipeline, psa or pna (psa and pna: single only)", arch);
     cmd.AddValue("hosts", "single: number of hosts, even", nHosts);
     cmd.AddValue("k", "fattree: pods, even", k);
     cmd.AddValue("frameSize", "Ethernet frame with FCS, 64 to 1518 bytes", frameSize);
@@ -161,6 +171,15 @@ main(int argc, char* argv[])
     NS_ABORT_MSG_IF(ports != "eth" && ports != "bridge" && ports != "ns3",
                     "--ports must be eth, bridge or ns3");
     NS_ABORT_MSG_IF(topo == "fattree" && ports == "ns3", "--ports=ns3 needs --topo=single");
+    // The core and, for one switch, its program (the fat tree has v1model programs)
+    const std::map<std::string, std::pair<uint32_t, std::string>> archs = {
+        {"v1model", {P4SWITCH_ARCH_V1MODEL, "/simple_v1model/simple_v1model.json"}},
+        {"pipeline", {P4SWITCH_ARCH_PIPELINE, "/simple_v1model/simple_v1model.json"}},
+        {"psa", {P4SWITCH_ARCH_PSA, "/benchmark/benchmark_psa.json"}},
+        {"pna", {P4NIC_ARCH_PNA, "/benchmark/benchmark_pna.json"}}};
+    NS_ABORT_MSG_IF(!archs.count(arch), "--arch must be v1model, pipeline, psa or pna");
+    NS_ABORT_MSG_IF(topo == "fattree" && (arch == "psa" || arch == "pna"),
+                    "--topo=fattree needs --arch=v1model or pipeline");
     NS_ABORT_MSG_IF(topo == "single" && (nHosts < 2 || nHosts % 2), "--hosts must be even");
     NS_ABORT_MSG_IF(topo == "fattree" && (k < 2 || k % 2), "--k must be even");
     NS_ABORT_MSG_IF(frameSize < 64 || frameSize > 1518, "--frameSize must be 64 to 1518");
@@ -177,7 +196,7 @@ main(int argc, char* argv[])
     std::vector<NetDeviceContainer> hostDevs;
     std::vector<Flow> flows;
     P4Helper p4;
-    p4.SetDeviceAttribute("P4SwitchArch", UintegerValue(P4SWITCH_ARCH_V1MODEL));
+    p4.SetDeviceAttribute("P4SwitchArch", UintegerValue(archs.at(arch).first));
     SwitchedEthernetHelper eth;
     eth.SetChannelAttribute("DataRate", StringValue(linkRate));
     eth.SetChannelAttribute("Delay", StringValue(linkDelay));
@@ -197,9 +216,7 @@ main(int argc, char* argv[])
         hosts.Create(nHosts);
         switches.Create(1);
         internet.Install(hosts);
-        p4.SetDeviceAttribute(
-            "JsonPath",
-            StringValue(GetP4ExamplePath() + "/simple_v1model/simple_v1model.json"));
+        p4.SetDeviceAttribute("JsonPath", StringValue(GetP4ExamplePath() + archs.at(arch).second));
         p4.SetDeviceAttribute("FlowTablePath", StringValue(dir + "flowtable_single.txt"));
         Ptr<P4SwitchNetDevice> sw;
         if (ports == "eth")
@@ -398,10 +415,10 @@ main(int argc, char* argv[])
     const double peak = std::max(rss, MemoryMb("VmHWM")); // VmHWM can lag behind VmRSS
 
     std::cout << std::fixed << std::setprecision(3);
-    std::cout << "P4sim benchmark: " << topo << ", " << ports << " ports, " << switches.GetN()
-              << " switches, " << nHosts << " hosts, " << flows.size() << " flows of " << packets
-              << " packets, " << frameSize << "-byte frames, " << linkRate << " links, load "
-              << load << "\n"
+    std::cout << "P4sim benchmark: " << topo << ", " << ports << " ports, " << arch << ", "
+              << switches.GetN() << " switches, " << nHosts << " hosts, " << flows.size()
+              << " flows of " << packets << " packets, " << frameSize << "-byte frames, "
+              << linkRate << " links, load " << load << "\n"
               << "  wall clock: build " << buildTime << " s, switch init " << initTime
               << " s, traffic " << runTime << " s (CPU " << cpuTime << " s), destroy "
               << destroyTime << " s\n"
@@ -415,14 +432,15 @@ main(int argc, char* argv[])
               << std::setprecision(1) << "  memory: resident after init " << rss << " MB, peak "
               << peak << " MB\n";
     std::cout << std::setprecision(6) << "RESULT topo=" << topo << " ports=" << ports
-              << " switches=" << switches.GetN() << " hosts=" << nHosts << " flows=" << flows.size()
-              << " frame=" << frameSize << " packets=" << packets << " load=" << load
-              << " sent=" << sent << " received=" << received << " frames=" << g_switchFrames
-              << " events=" << events << " sim_s=" << simTime << " build_s=" << buildTime
-              << " init_s=" << initTime << " run_s=" << runTime << " cpu_s=" << cpuTime
-              << " destroy_s=" << destroyTime << " rx_pps=" << received / runTime
-              << " frames_pps=" << g_switchFrames / runTime << " sim_wall=" << simTime / runTime
-              << " rss_mb=" << rss << " peak_mb=" << peak << std::endl;
+              << " arch=" << arch << " switches=" << switches.GetN() << " hosts=" << nHosts
+              << " flows=" << flows.size() << " frame=" << frameSize << " packets=" << packets
+              << " load=" << load << " sent=" << sent << " received=" << received
+              << " frames=" << g_switchFrames << " events=" << events << " sim_s=" << simTime
+              << " build_s=" << buildTime << " init_s=" << initTime << " run_s=" << runTime
+              << " cpu_s=" << cpuTime << " destroy_s=" << destroyTime
+              << " rx_pps=" << received / runTime << " frames_pps=" << g_switchFrames / runTime
+              << " sim_wall=" << simTime / runTime << " rss_mb=" << rss << " peak_mb=" << peak
+              << std::endl;
 
     return p4sim_example::CheckDelivery(sent * payload, received * payload, "the receivers");
 }

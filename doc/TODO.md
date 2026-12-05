@@ -152,21 +152,10 @@ the run time in the default build.
   `counter_reset`, `mc_node_update`, the PRE commands of PNA, ...) still starts
   the Python CLI for the whole file, at about 85 ms per switch. Add them to the
   loader, with cases in `p4-flow-table-loader`, when a flow table needs them.
-- **Fields and objects looked up by name per packet.** Done for the v1model
-  core: it finds its PHV fields, parser, pipelines and deparser once per
-  program (and again after a swap), which made one switch 6.6 % and fat trees
-  12 to 14 % faster ([performance.md](performance.md)). The PSA, PNA and
-  pipeline cores still look them up by name on every packet; the same change
-  would suit them.
 - **The time per hop grows with the network**: the instructions per hop stay the
   same, but from k=4 to k=8 the cycles per hop double (77,000 to 151,000), as the
-  state of 80 BMv2 switches no longer fits in the caches. Fewer allocations and
-  lookups per packet (above) help here too.
-- **File descriptors.** Each switch keeps 3 open, 8 once its Thrift server runs
-  (`StartThriftServer`, or a runtime CLI ran on it); with the usual soft limit
-  of 1024, about 330 switches fit (120 with the server): k=16 runs, k=20 (500 switches) would not.
-  Proposal: raise the soft limit to the hard limit when the first switch starts,
-  and say so in the error otherwise.
+  state of 80 BMv2 switches no longer fits in the caches. Fewer allocations per
+  packet (`ConvertToBmPacket()`, below) help here too.
 - **`ConvertToBmPacket()`** allocates and copies each frame twice (1 to 2 %).
 
 ## Bugs and cleanups

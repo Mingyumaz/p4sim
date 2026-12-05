@@ -4,9 +4,15 @@
 // Test program for p4-config-swap: egress_ports_v1model.p4 with the ports
 // exchanged. Forwards a frame by destination MAC: 00:00:00:00:00:01 to port 2,
 // 00:00:00:00:00:02 to port 1; other frames are dropped.
+// It has one header more than egress_ports_v1model.p4 (tag, never valid), so
+// that the swap changes the PHV: the core must find its fields again.
 
 #include <core.p4>
 #include <v1model.p4>
+
+header tag_t {
+    bit<16> value;
+}
 
 header ethernet_t {
     bit<48> dstAddr;
@@ -15,6 +21,7 @@ header ethernet_t {
 }
 
 struct headers_t {
+    tag_t      tag;
     ethernet_t ethernet;
 }
 

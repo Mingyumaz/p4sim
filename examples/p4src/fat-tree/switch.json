@@ -27,6 +27,7 @@
         ["checksum_error", 1, false],
         ["parser_error", 32, false],
         ["priority", 3, false],
+        ["lag_hash", 16, false],
         ["_padding", 3, false]
       ]
     },
@@ -335,7 +336,7 @@
       "id" : 0,
       "source_info" : {
         "filename" : "switch.p4",
-        "line" : 284,
+        "line" : 289,
         "column" : 8,
         "source_fragment" : "MyDeparser"
       },
@@ -352,7 +353,7 @@
       "id" : 0,
       "source_info" : {
         "filename" : "switch.p4",
-        "line" : 262,
+        "line" : 267,
         "column" : 8,
         "source_fragment" : "update_checksum( ..."
       },
@@ -409,7 +410,7 @@
       "id" : 1,
       "source_info" : {
         "filename" : "switch.p4",
-        "line" : 146,
+        "line" : 148,
         "column" : 8,
         "source_fragment" : "verify_checksum( ..."
       },
@@ -498,7 +499,13 @@
               "type" : "hexstr",
               "value" : "0x01ff"
             }
-          ]
+          ],
+          "source_info" : {
+            "filename" : "switch.p4",
+            "line" : 184,
+            "column" : 8,
+            "source_fragment" : "mark_to_drop2(standard_metadata)"
+          }
         },
         {
           "op" : "assign",
@@ -511,7 +518,13 @@
               "type" : "hexstr",
               "value" : "0x0000"
             }
-          ]
+          ],
+          "source_info" : {
+            "filename" : "switch.p4",
+            "line" : 184,
+            "column" : 8,
+            "source_fragment" : "mark_to_drop2(standard_metadata)"
+          }
         }
       ]
     },
@@ -531,7 +544,13 @@
               "type" : "hexstr",
               "value" : "0x01ff"
             }
-          ]
+          ],
+          "source_info" : {
+            "filename" : "switch.p4",
+            "line" : 184,
+            "column" : 8,
+            "source_fragment" : "mark_to_drop2(standard_metadata)"
+          }
         },
         {
           "op" : "assign",
@@ -544,7 +563,13 @@
               "type" : "hexstr",
               "value" : "0x0000"
             }
-          ]
+          ],
+          "source_info" : {
+            "filename" : "switch.p4",
+            "line" : 184,
+            "column" : 8,
+            "source_fragment" : "mark_to_drop2(standard_metadata)"
+          }
         }
       ]
     },
@@ -564,7 +589,13 @@
               "type" : "hexstr",
               "value" : "0x01ff"
             }
-          ]
+          ],
+          "source_info" : {
+            "filename" : "switch.p4",
+            "line" : 184,
+            "column" : 8,
+            "source_fragment" : "mark_to_drop2(standard_metadata)"
+          }
         },
         {
           "op" : "assign",
@@ -577,7 +608,13 @@
               "type" : "hexstr",
               "value" : "0x0000"
             }
-          ]
+          ],
+          "source_info" : {
+            "filename" : "switch.p4",
+            "line" : 184,
+            "column" : 8,
+            "source_fragment" : "mark_to_drop2(standard_metadata)"
+          }
         }
       ]
     },
@@ -605,7 +642,7 @@
           ],
           "source_info" : {
             "filename" : "switch.p4",
-            "line" : 186,
+            "line" : 188,
             "column" : 8,
             "source_fragment" : "standard_metadata.egress_spec = port"
           }
@@ -624,7 +661,7 @@
           ],
           "source_info" : {
             "filename" : "switch.p4",
-            "line" : 187,
+            "line" : 189,
             "column" : 8,
             "source_fragment" : "standard_metadata.egress_port = port"
           }
@@ -655,7 +692,7 @@
           ],
           "source_info" : {
             "filename" : "switch.p4",
-            "line" : 191,
+            "line" : 193,
             "column" : 8,
             "source_fragment" : "meta.routing_metadata.nhop_ipv4 = nhop_ipv4"
           }
@@ -686,7 +723,7 @@
           ],
           "source_info" : {
             "filename" : "switch.p4",
-            "line" : 195,
+            "line" : 197,
             "column" : 8,
             "source_fragment" : "meta.routing_metadata.nhop_ipv4 = nhop_ipv4"
           }
@@ -728,7 +765,7 @@
           ],
           "source_info" : {
             "filename" : "switch.p4",
-            "line" : 196,
+            "line" : 198,
             "column" : 8,
             "source_fragment" : "hdr.ipv4.ttl = hdr.ipv4.ttl - 8w1"
           }
@@ -742,7 +779,7 @@
       "id" : 0,
       "source_info" : {
         "filename" : "switch.p4",
-        "line" : 172,
+        "line" : 174,
         "column" : 8,
         "source_fragment" : "MyIngress"
       },
@@ -753,7 +790,7 @@
           "id" : 0,
           "source_info" : {
             "filename" : "switch.p4",
-            "line" : 221,
+            "line" : 226,
             "column" : 10,
             "source_fragment" : "ipv4_nhop"
           },
@@ -767,7 +804,7 @@
           ],
           "match_type" : "exact",
           "type" : "simple",
-          "max_size" : 1024,
+          "max_size" : 2048,
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
@@ -791,7 +828,7 @@
           "id" : 1,
           "source_info" : {
             "filename" : "switch.p4",
-            "line" : 199,
+            "line" : 204,
             "column" : 10,
             "source_fragment" : "arp_nhop"
           },
@@ -805,7 +842,7 @@
           ],
           "match_type" : "exact",
           "type" : "simple",
-          "max_size" : 1024,
+          "max_size" : 2048,
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
@@ -829,7 +866,7 @@
           "id" : 2,
           "source_info" : {
             "filename" : "switch.p4",
-            "line" : 210,
+            "line" : 215,
             "column" : 10,
             "source_fragment" : "forward_table"
           },
@@ -843,7 +880,7 @@
           ],
           "match_type" : "exact",
           "type" : "simple",
-          "max_size" : 1024,
+          "max_size" : 2048,
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
@@ -870,7 +907,7 @@
           "id" : 0,
           "source_info" : {
             "filename" : "switch.p4",
-            "line" : 233,
+            "line" : 238,
             "column" : 12,
             "source_fragment" : "hdr.ipv4.isValid() && hdr.ipv4.ttl > 8w0 || hdr.arp.isValid()"
           },
@@ -930,7 +967,7 @@
           "id" : 1,
           "source_info" : {
             "filename" : "switch.p4",
-            "line" : 234,
+            "line" : 239,
             "column" : 16,
             "source_fragment" : "hdr.ipv4.isValid() && hdr.ipv4.ttl > 8w0"
           },
@@ -973,7 +1010,7 @@
           "id" : 2,
           "source_info" : {
             "filename" : "switch.p4",
-            "line" : 237,
+            "line" : 242,
             "column" : 20,
             "source_fragment" : "hdr.arp.isValid()"
           },
@@ -998,7 +1035,7 @@
       "id" : 1,
       "source_info" : {
         "filename" : "switch.p4",
-        "line" : 250,
+        "line" : 255,
         "column" : 8,
         "source_fragment" : "MyEgress"
       },
@@ -1014,7 +1051,7 @@
       "id" : 0,
       "source_info" : {
         "filename" : "switch.p4",
-        "line" : 262,
+        "line" : 267,
         "column" : 8,
         "source_fragment" : "update_checksum( ..."
       },
@@ -1040,7 +1077,7 @@
       "id" : 1,
       "source_info" : {
         "filename" : "switch.p4",
-        "line" : 146,
+        "line" : 148,
         "column" : 8,
         "source_fragment" : "verify_checksum( ..."
       },
@@ -1093,9 +1130,13 @@
     [
       "intrinsic_metadata.priority",
       ["standard_metadata", "priority"]
+    ],
+    [
+      "intrinsic_metadata.lag_hash",
+      ["standard_metadata", "lag_hash"]
     ]
   ],
-  "program" : "./switch.p4i",
+  "program" : "switch.p4",
   "__meta__" : {
     "version" : [2, 23],
     "compiler" : "https://github.com/p4lang/p4c"

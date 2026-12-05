@@ -1119,39 +1119,6 @@ P4CoreV1model::Program(bm::PHV* phv)
     return m_program;
 }
 
-P4CoreV1model::PhvField
-P4CoreV1model::FindField(bm::PHV* phv, const std::string& name)
-{
-    PhvField found;
-    if (name.empty() || !phv->has_field(name))
-    {
-        return found;
-    }
-    // The name may be an alias (intrinsic_metadata.ingress_global_timestamp is
-    // standard_metadata.ingress_global_timestamp): find the field's header
-    const bm::Field& field = phv->get_field(name);
-    int index = 0;
-    for (auto it = phv->header_begin(); it != phv->header_end(); ++it, ++index)
-    {
-        int offset = it->get_field_offset(field);
-        if (offset >= 0)
-        {
-            found.header = index;
-            found.offset = offset;
-            return found;
-        }
-    }
-    return found;
-}
-
-P4CoreV1model::PhvField
-P4CoreV1model::Required(PhvField field, std::string_view name) const
-{
-    NS_ABORT_MSG_IF(!field.Exists(),
-                    "Switch ID " << m_p4SwitchId << ": the P4 program has no field " << name);
-    return field;
-}
-
 // ---------------------------------------------------------------------------
 // VOQ + fabric Traffic Manager (opt-in) integration
 // ---------------------------------------------------------------------------

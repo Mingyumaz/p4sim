@@ -108,7 +108,43 @@ class P4PnaNic : public P4SwitchCore
      */
     void PortTxComplete(uint32_t port);
 
+  protected:
+    /**
+     * @brief [override] The program was swapped: find its objects and fields
+     * again at the next packet
+     */
+    void ProgramSwapped() override;
+
   private:
+    /**
+     * @brief What the NIC uses of the loaded program on every packet, found by
+     * name once per program (Program()): its parser, main control and deparser
+     * and the PNA metadata fields. A program swap makes the NIC find them again.
+     */
+    struct ProgramObjects
+    {
+        bool found{false};                   ///< found for the loaded program
+        size_t headers{0};                   ///< the headers of the program's PHV (a check)
+        bm::Parser* mainParser{nullptr};     ///< "main_parser"
+        bm::Pipeline* mainControl{nullptr};  ///< "main_control"
+        bm::Deparser* mainDeparser{nullptr}; ///< "main_deparser"
+        PhvField parserInputPort;            ///< pna_main_parser_input_metadata.input_port
+        PhvField parserLoopedback; ///< pna_main_parser_input_metadata.loopedback (or recirculated)
+        PhvField timestamp;        ///< pna_main_input_metadata.timestamp
+        PhvField loopedback;       ///< pna_main_input_metadata.loopedback (or recirculated)
+        PhvField parserError;      ///< pna_main_input_metadata.parser_error
+        PhvField classOfService;   ///< pna_main_input_metadata.class_of_service
+        PhvField inputPort;        ///< pna_main_input_metadata.input_port
+    };
+
+    ProgramObjects m_program; ///< found for the loaded program, once a packet came
+
+    /**
+     * @param phv a PHV of the loaded program
+     * @return the program's objects, found with \p phv if they are not yet
+     */
+    const ProgramObjects& Program(bm::PHV* phv);
+
     enum PktDirection
     {
         NET_TO_HOST,

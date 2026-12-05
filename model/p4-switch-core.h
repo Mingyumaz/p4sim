@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <bm/bm_sim/packet.h>
+#include <bm/bm_sim/phv.h>
 #include <bm/bm_sim/simple_pre_lag.h>
 #include <bm/bm_sim/switch.h>
 #include <deque>
@@ -27,6 +28,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -653,6 +655,46 @@ class P4SwitchCore : public bm::Switch
      * default does nothing.
      */
     virtual void ProgramSwapped();
+
+    /// A field of the PHV, found by its name once per program: the index of its
+    /// header in the PHV and its offset in the header. Every PHV of a program
+    /// has the same headers, so these find the field in any of them without
+    /// the string hash and map lookup of PHV::get_field(name). Each core finds
+    /// the fields it uses on every packet at the first packet after the start
+    /// and after a swap (ProgramSwapped()).
+    struct PhvField
+    {
+        int header{-1}; ///< the header's index in the PHV; -1: the program has no such field
+        int offset{0};  ///< the field's offset in its header
+
+        /// @return the program has the field
+        bool Exists() const
+        {
+            return header >= 0;
+        }
+
+        /// @param phv a PHV of the program
+        /// @return the field in \p phv
+        bm::Field& In(bm::PHV* phv) const
+        {
+            return phv->get_field(static_cast<bm::header_id_t>(header), offset);
+        }
+    };
+
+    /**
+     * @brief Find a field by name in a PHV
+     * @param phv a PHV of the program
+     * @param name the field's name, also an alias (intrinsic_metadata.*); empty: none
+     * @return its header and offset; header -1 if the program has no such field
+     */
+    static PhvField FindField(bm::PHV* phv, const std::string& name);
+
+    /**
+     * @param field a field of the program
+     * @param name its name, for the message
+     * @return \p field; ends the simulation if the program has no such field
+     */
+    PhvField Required(PhvField field, std::string_view name) const;
 
     /**
      * @brief Add the Thrift services of the target to the Thrift server of this
