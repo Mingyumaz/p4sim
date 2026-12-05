@@ -5,18 +5,20 @@ standard metadata of a packet, and when an action assigns a field. Each call
 copies the value, a GMP bignum, twice (two allocations), masks it and exports it.
 This change for BMv2 1.15.8 (include/bm/bm_sim/fields.h) adds two fast paths that
 give the same bytes and the same value without the copies: a value of 0, and an
-unsigned, non-saturating field of at most 64 bits with a non-negative value of at
-most 64 bits, which it masks and writes big-endian itself. Every other write
-takes the code as before. In P4sim's benchmark one switch runs 1.17 times and
-fat trees 1.24 to 1.27 times as fast (ns-3.39, default build), with the same
-results. The function is compiled into BMv2's libraries and into the code that
-includes the header: install.sh and the Dockerfile apply this patch (git apply)
-before they build BMv2.
+unsigned, non-saturating field of at most 64 bits with a non-negative value of
+one limb (at most 64 bits), which it masks and writes big-endian itself. Both
+read the value without the virtual call to get_value() unless BMv2 handles reads
+of invalid headers (get_value() may return 0 then). Every other write takes the
+code as before. In P4sim's benchmark one switch runs 1.17 times and fat trees
+1.30 times as fast (ns-3.39, default build), with the same results. The
+function is compiled into BMv2's libraries and into the code that includes the
+header: install.sh and the Dockerfile apply this patch (git apply) before they
+build BMv2.
 The lines below are from BMv2 (Copyright 2013-present Barefoot Networks, Inc.),
 under the Apache License 2.0.
 
 diff --git a/include/bm/bm_sim/fields.h b/include/bm/bm_sim/fields.h
-index a942056..728fe74 100644
+index a942056..c032188 100644
 --- a/include/bm/bm_sim/fields.h
 +++ b/include/bm/bm_sim/fields.h
 @@ -18,6 +18,7 @@
@@ -27,14 +29,19 @@ index a942056..728fe74 100644
  
  #include <cassert>
  
-@@ -96,6 +97,34 @@ class Field : public Data {
+@@ -96,6 +97,39 @@ class Field : public Data {
    void export_bytes() override {
      std::fill(bytes.begin(), bytes.end(), 0);  // very important !
  
 +    // Fast paths: the same bytes and value as the general code below, without
 +    // copying the bignum (two allocations per call). A value of 0 (every header
 +    // reset sets each field to 0) leaves the bytes at 0 and the value as it is.
-+    mpz_srcptr v = get_value().backend().data();
++    // The value is read without the virtual call to get_value(), which returns
++    // the same unless reads of invalid headers are handled (it may return 0
++    // then).
++    const Bignum &value_ref =
++        handle_invalid_hdr_read ? get_value() : Data::get_value();
++    mpz_srcptr v = value_ref.backend().data();
 +    const int sign = mpz_sgn(v);
 +    if (sign == 0) {
 +      written_to = true;
@@ -43,11 +50,11 @@ index a942056..728fe74 100644
 +    }
 +
 +    // An unsigned, non-saturating field of at most 64 bits with a non-negative
-+    // value of at most 64 bits: mask it and write it big-endian, as
++    // value of one limb (at most 64 bits): mask it and write it big-endian, as
 +    // bignum::export_bytes() does with a value below 2^nbits.
 +    if (sign > 0 && !is_signed && !is_saturating && nbits <= 64 &&
 +        sizeof(unsigned long) >= sizeof(uint64_t) &&  // NOLINT(runtime/int)
-+        mpz_sizeinbase(v, 2) <= 64) {
++        mpz_size(v) <= 1) {
 +      const uint64_t orig = mpz_get_ui(v);
 +      const uint64_t masked =
 +          (nbits == 64) ? orig : (orig & ((UINT64_C(1) << nbits) - 1));
