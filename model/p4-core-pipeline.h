@@ -146,7 +146,45 @@ class P4CorePipeline : public P4SwitchCore
      */
     void AddThriftServices() override;
 
+    /**
+     * @brief [override] The program was swapped: find its objects and fields
+     * again at the next packet
+     */
+    void ProgramSwapped() override;
+
   private:
+    /**
+     * @brief What the core uses of the loaded program on every packet, found by
+     * name once per program (Program()): its parser, pipelines and deparser and
+     * the standard and intrinsic metadata fields. A program swap makes the core
+     * find them again.
+     */
+    struct ProgramObjects
+    {
+        bool found{false};               ///< found for the loaded program
+        size_t headers{0};               ///< the headers of the program's PHV (a check)
+        bm::Parser* parser{nullptr};     ///< "parser"
+        bm::Pipeline* ingress{nullptr};  ///< "ingress"
+        bm::Pipeline* egress{nullptr};   ///< "egress"
+        bm::Deparser* deparser{nullptr}; ///< "deparser"
+        PhvField ingressPort;            ///< standard_metadata.ingress_port
+        PhvField packetLength;           ///< standard_metadata.packet_length
+        PhvField instanceType;           ///< standard_metadata.instance_type
+        PhvField egressSpec;             ///< standard_metadata.egress_spec
+        PhvField egressPort;             ///< standard_metadata.egress_port
+        PhvField mcastGrp;               ///< intrinsic_metadata.mcast_grp
+        PhvField egressRid;              ///< intrinsic_metadata.egress_rid
+        PhvField lagHash;                ///< intrinsic_metadata.lag_hash
+    };
+
+    ProgramObjects m_program; ///< found for the loaded program, once a packet came
+
+    /**
+     * @param phv a PHV of the loaded program
+     * @return the program's objects, found with \p phv if they are not yet
+     */
+    const ProgramObjects& Program(bm::PHV* phv);
+
     /**
      * @brief Run the pipeline for \p packet: its ingress pass and the egress
      * pass of each packet that leaves it, then the same for each copy that comes

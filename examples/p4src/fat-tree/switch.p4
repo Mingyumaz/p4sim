@@ -198,6 +198,9 @@ control MyIngress(inout headers hdr,
         hdr.ipv4.ttl = hdr.ipv4.ttl - 8w1;
     }
 
+    // Each table has one entry per host (BuildFlowtableHelper): 2048 entries
+    // hold the 2000 hosts of a k=20 fat tree. BMv2 allocates them when it
+    // loads the program, about 150 bytes each.
     table arp_nhop {
         actions = {
             set_arp_nhop;
@@ -206,7 +209,7 @@ control MyIngress(inout headers hdr,
         key = {
             hdr.arp.dstIp: exact;
         }
-        size = 1024;
+        size = 2048;
     }
 
     table forward_table {
@@ -217,7 +220,7 @@ control MyIngress(inout headers hdr,
         key = {
             meta.routing_metadata.nhop_ipv4: exact;
         }
-        size = 1024;
+        size = 2048;
     }
 
     table ipv4_nhop {
@@ -228,7 +231,7 @@ control MyIngress(inout headers hdr,
         key = {
             hdr.ipv4.dstAddr: exact;
         }
-        size = 1024;
+        size = 2048;
     }
 
     apply {

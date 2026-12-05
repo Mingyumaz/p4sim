@@ -156,29 +156,6 @@ class P4CoreV1model : public P4SwitchCore
 
     std::unique_ptr<InputBuffer> input_buffer;
 
-    /// A field of the PHV, found by its name once per program: the index of its
-    /// header in the PHV and its offset in the header. Every PHV of a program
-    /// has the same headers, so these find the field in any of them without
-    /// the string hash and map lookup of PHV::get_field(name).
-    struct PhvField
-    {
-        int header{-1}; ///< the header's index in the PHV; -1: the program has no such field
-        int offset{0};  ///< the field's offset in its header
-
-        /// @return the program has the field
-        bool Exists() const
-        {
-            return header >= 0;
-        }
-
-        /// @param phv a PHV of the program
-        /// @return the field in \p phv
-        bm::Field& In(bm::PHV* phv) const
-        {
-            return phv->get_field(static_cast<bm::header_id_t>(header), offset);
-        }
-    };
-
     /**
      * @brief What the core uses of the loaded program on every packet, found by
      * name once per program (Program()): its parser, pipelines and deparser, and
@@ -222,21 +199,6 @@ class P4CoreV1model : public P4SwitchCore
      * @return the program's objects, found with \p phv if they are not yet
      */
     const ProgramObjects& Program(bm::PHV* phv);
-
-    /**
-     * @brief Find a field by name in a PHV
-     * @param phv a PHV of the program
-     * @param name the field's name, also an alias (intrinsic_metadata.*); empty: none
-     * @return its header and offset; header -1 if the program has no such field
-     */
-    static PhvField FindField(bm::PHV* phv, const std::string& name);
-
-    /**
-     * @param field a field of the program
-     * @param name its name, for the message
-     * @return \p field; ends the simulation if the program has no such field
-     */
-    PhvField Required(PhvField field, std::string_view name) const;
 
     /**
      * @brief Put \p packet into the input buffer and let the ingress pipeline

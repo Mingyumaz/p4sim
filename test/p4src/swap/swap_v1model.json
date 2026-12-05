@@ -30,8 +30,15 @@
       ]
     },
     {
-      "name" : "ethernet_t",
+      "name" : "tag_t",
       "id" : 2,
+      "fields" : [
+        ["value", 16, false]
+      ]
+    },
+    {
+      "name" : "ethernet_t",
+      "id" : 3,
       "fields" : [
         ["dstAddr", 48, false],
         ["srcAddr", 48, false],
@@ -55,8 +62,15 @@
       "pi_omit" : true
     },
     {
-      "name" : "ethernet",
+      "name" : "tag",
       "id" : 2,
+      "header_type" : "tag_t",
+      "metadata" : false,
+      "pi_omit" : true
+    },
+    {
+      "name" : "ethernet",
+      "id" : 3,
       "header_type" : "ethernet_t",
       "metadata" : false,
       "pi_omit" : true
@@ -117,7 +131,7 @@
       "id" : 0,
       "source_info" : {
         "filename" : "swap_v1model.p4",
-        "line" : 67,
+        "line" : 74,
         "column" : 8,
         "source_fragment" : "MyDeparser"
       },
@@ -155,7 +169,7 @@
           ],
           "source_info" : {
             "filename" : "swap_v1model.p4",
-            "line" : 39,
+            "line" : 46,
             "column" : 8,
             "source_fragment" : "smeta.egress_spec = port"
           }
@@ -181,7 +195,7 @@
           ],
           "source_info" : {
             "filename" : "swap_v1model.p4",
-            "line" : 42,
+            "line" : 49,
             "column" : 8,
             "source_fragment" : "smeta.egress_spec = 511"
           }
@@ -195,7 +209,7 @@
       "id" : 0,
       "source_info" : {
         "filename" : "swap_v1model.p4",
-        "line" : 36,
+        "line" : 43,
         "column" : 8,
         "source_fragment" : "MyIngress"
       },
@@ -206,7 +220,7 @@
           "id" : 0,
           "source_info" : {
             "filename" : "swap_v1model.p4",
-            "line" : 44,
+            "line" : 51,
             "column" : 10,
             "source_fragment" : "mac_port"
           },
@@ -241,7 +255,7 @@
             {
               "source_info" : {
                 "filename" : "swap_v1model.p4",
-                "line" : 48,
+                "line" : 55,
                 "column" : 12,
                 "source_fragment" : "0x000000000001: to_port(2)"
               },
@@ -260,7 +274,7 @@
             {
               "source_info" : {
                 "filename" : "swap_v1model.p4",
-                "line" : 49,
+                "line" : 56,
                 "column" : 12,
                 "source_fragment" : "0x000000000002: to_port(1)"
               },
@@ -287,7 +301,7 @@
       "id" : 1,
       "source_info" : {
         "filename" : "swap_v1model.p4",
-        "line" : 58,
+        "line" : 65,
         "column" : 8,
         "source_fragment" : "MyEgress"
       },

@@ -87,35 +87,31 @@ P4PnaNic::main_processing_pipeline()
         return false;
 
     bm::PHV* phv = bm_packet->get_phv();
-    auto input_port = phv->get_field("pna_main_parser_input_metadata.input_port").get_uint();
+    const ProgramObjects& p = Program(phv);
+    auto input_port = p.parserInputPort.In(phv).get_uint();
 
     NS_LOG_DEBUG("Processing packet received on port " << input_port);
 
-    phv->get_field("pna_main_input_metadata.timestamp").set(GetTimeStamp());
+    p.timestamp.In(phv).set(GetTimeStamp());
 
-    bm::Parser* parser = this->get_parser("main_parser");
     // With a target profile: what the packet does here sets when it reaches the queues
     IngressPass pass(*this, *bm_packet, "main_parser", "main_control");
-    parser->parse(bm_packet.get());
+    p.mainParser->parse(bm_packet.get());
 
     // pass relevant values from main parser
-    phv->get_field("pna_main_input_metadata." + m_loopedbackField)
-        .set(phv->get_field("pna_main_parser_input_metadata." + m_loopedbackField));
-    phv->get_field("pna_main_input_metadata.parser_error").set(bm_packet->get_error_code().get());
-    phv->get_field("pna_main_input_metadata.class_of_service").set(0);
-    phv->get_field("pna_main_input_metadata.input_port")
-        .set(phv->get_field("pna_main_parser_input_metadata.input_port"));
+    p.loopedback.In(phv).set(p.parserLoopedback.In(phv));
+    p.parserError.In(phv).set(bm_packet->get_error_code().get());
+    p.classOfService.In(phv).set(0);
+    p.inputPort.In(phv).set(p.parserInputPort.In(phv));
 
     // A packet is dropped unless the main control calls send_to_port().
     bm_packet->set_egress_port(m_dropPort);
 
-    bm::Pipeline* main_mau = this->get_pipeline("main_control");
-    main_mau->apply(bm_packet.get());
+    p.mainControl->apply(bm_packet.get());
     pass.IngressDone();
     bm_packet->reset_exit();
 
-    bm::Deparser* deparser = this->get_deparser("main_deparser");
-    deparser->deparse(bm_packet.get());
+    p.mainDeparser->deparse(bm_packet.get());
 
     int out_port = bm_packet->get_egress_port();
 
@@ -154,8 +150,9 @@ P4PnaNic::ReceivePacket(Ptr<Packet> packetIn,
     int addr_index = GetAddressIndex(destination);
     RegisterAccess::set_ns_address(bm_packet.get(), addr_index);
 
-    phv->get_field("pna_main_parser_input_metadata." + m_loopedbackField).set(0);
-    phv->get_field("pna_main_parser_input_metadata.input_port").set(inPort);
+    const ProgramObjects& p = Program(phv);
+    p.parserLoopedback.In(phv).set(0);
+    p.parserInputPort.In(phv).set(inPort);
 
     // using packet register 0 to store length, this register will be updated for
     // each add_header / remove_header primitive call
@@ -209,6 +206,50 @@ P4PnaNic::start_and_return_()
                        "pna_main_parser_input_metadata / pna_main_input_metadata");
     }
     NS_LOG_DEBUG("PNA NIC ID " << m_p4SwitchId << ": event-driven scheduler active");
+}
+
+void
+P4PnaNic::ProgramSwapped()
+{
+    m_program.found = false; // the new program has other objects and another PHV
+}
+
+const P4PnaNic::ProgramObjects&
+P4PnaNic::Program(bm::PHV* phv)
+{
+    if (m_program.found)
+    {
+        // Every PHV until the next swap is the program's (ProgramSwapped())
+        NS_ASSERT_MSG(phv->num_headers() == m_program.headers,
+                      "a PHV of another program: the program changed without ProgramSwapped()");
+        return m_program;
+    }
+    // Once per program: at the first packet after the start and after a swap
+    // (ProgramSwapped(), which swaps only when the NIC holds no packet, so
+    // every PHV from then on is the new program's)
+    ProgramObjects p;
+    p.mainParser = get_parser("main_parser");
+    p.mainControl = get_pipeline("main_control");
+    p.mainDeparser = get_deparser("main_deparser");
+    // The constructor makes BMv2 require these of every PNA program; the
+    // loopback flag has the name that start_and_return_() found
+    const std::pair<std::string, PhvField ProgramObjects::*> required[] = {
+        {"pna_main_parser_input_metadata.input_port", &ProgramObjects::parserInputPort},
+        {"pna_main_parser_input_metadata." + m_loopedbackField, &ProgramObjects::parserLoopedback},
+        {"pna_main_input_metadata.timestamp", &ProgramObjects::timestamp},
+        {"pna_main_input_metadata." + m_loopedbackField, &ProgramObjects::loopedback},
+        {"pna_main_input_metadata.parser_error", &ProgramObjects::parserError},
+        {"pna_main_input_metadata.class_of_service", &ProgramObjects::classOfService},
+        {"pna_main_input_metadata.input_port", &ProgramObjects::inputPort}};
+    for (const auto& [name, field] : required)
+    {
+        p.*field = Required(FindField(phv, name), name);
+    }
+    p.found = true;
+    p.headers = phv->num_headers();
+    m_program = std::move(p);
+    NS_LOG_INFO("PNA NIC ID " << m_p4SwitchId << ": found the fields and objects of the program");
+    return m_program;
 }
 
 void

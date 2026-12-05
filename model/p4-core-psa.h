@@ -23,6 +23,7 @@
 #include "ns3/p4-switch-core.h"
 
 #include <unordered_map>
+#include <vector>
 
 #define SSWITCH_VIRTUAL_QUEUE_NUM_PSA 8
 
@@ -101,6 +102,7 @@ class P4CorePsa : public P4SwitchCore
 
     void start_and_return_() override;
     void swap_notify_() override;
+    void ProgramSwapped() override;
     void reset_target_state_() override;
 
     void HandleIngressPipeline() override;
@@ -142,6 +144,60 @@ class P4CorePsa : public P4SwitchCore
     uint64_t m_switchRate; //!< Packet rate of the whole pipeline (pps), 0 = no limit
     size_t m_nbQueuesPerPort;
     size_t m_inputBufferSize; //!< Capacity of input_buffer (packets)
+
+    /**
+     * @brief What the core uses of the loaded program on every packet, found by
+     * name once per program (Program()): its parsers, pipelines and deparsers,
+     * the PSA metadata fields and the scheduler's fields. A program swap makes
+     * the core find them again.
+     */
+    struct ProgramObjects
+    {
+        bool found{false};                      ///< found for the loaded program
+        size_t headers{0};                      ///< the headers of the program's PHV (a check)
+        bm::Parser* ingressParser{nullptr};     ///< "ingress_parser"
+        bm::Pipeline* ingress{nullptr};         ///< "ingress"
+        bm::Deparser* ingressDeparser{nullptr}; ///< "ingress_deparser"
+        bm::Parser* egressParser{nullptr};      ///< "egress_parser"
+        bm::Pipeline* egress{nullptr};          ///< "egress"
+        bm::Deparser* egressDeparser{nullptr};  ///< "egress_deparser"
+        PhvField igParserPort;                  ///< psa_ingress_parser_input_metadata.ingress_port
+        PhvField igParserPath;                  ///< psa_ingress_parser_input_metadata.packet_path
+        PhvField igPort;                        ///< psa_ingress_input_metadata.ingress_port
+        PhvField igPath;                        ///< psa_ingress_input_metadata.packet_path
+        PhvField igTimestamp;                   ///< psa_ingress_input_metadata.ingress_timestamp
+        PhvField igParserError;                 ///< psa_ingress_input_metadata.parser_error
+        PhvField igOutCos;                      ///< psa_ingress_output_metadata.class_of_service
+        PhvField igOutClone;                    ///< psa_ingress_output_metadata.clone
+        PhvField igOutSession;                  ///< psa_ingress_output_metadata.clone_session_id
+        PhvField igOutDrop;                     ///< psa_ingress_output_metadata.drop
+        PhvField igOutResubmit;                 ///< psa_ingress_output_metadata.resubmit
+        PhvField igOutGroup;                    ///< psa_ingress_output_metadata.multicast_group
+        PhvField igOutPort;                     ///< psa_ingress_output_metadata.egress_port
+        PhvField egParserPort;                  ///< psa_egress_parser_input_metadata.egress_port
+        PhvField egParserPath;                  ///< psa_egress_parser_input_metadata.packet_path
+        PhvField egCos;                         ///< psa_egress_input_metadata.class_of_service
+        PhvField egPort;                        ///< psa_egress_input_metadata.egress_port
+        PhvField egPath;                        ///< psa_egress_input_metadata.packet_path
+        PhvField egInstance;                    ///< psa_egress_input_metadata.instance
+        PhvField egTimestamp;                   ///< psa_egress_input_metadata.egress_timestamp
+        PhvField egParserError;                 ///< psa_egress_input_metadata.parser_error
+        PhvField egOutClone;                    ///< psa_egress_output_metadata.clone
+        PhvField egOutSession;                  ///< psa_egress_output_metadata.clone_session_id
+        PhvField egOutDrop;                     ///< psa_egress_output_metadata.drop
+        PhvField egDeparserPort;                ///< psa_egress_deparser_input_metadata.egress_port
+        PhvField priority;                      ///< intrinsic_metadata.priority, if any
+        std::vector<PhvField> inputFields;      ///< the scheduler's input fields (m_inputFields)
+        std::vector<PhvField> outputFields;     ///< the scheduler's output fields (m_outputFields)
+    };
+
+    ProgramObjects m_program; ///< found for the loaded program, once a packet came
+
+    /**
+     * @param phv a PHV of the loaded program
+     * @return the program's objects, found with \p phv if they are not yet
+     */
+    const ProgramObjects& Program(bm::PHV* phv);
 
     /**
      * @brief Put \p packet into the input buffer and let the ingress pipeline
