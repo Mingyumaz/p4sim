@@ -358,10 +358,43 @@ the default profile, 48,000 and 21,000 in the optimized one (218,000 packets/s).
 | BMv2 `--disable-elogger` | The `tofino-like` target profile stops with an error: its latency model needs BMv2's pipeline events. |
 | BMv2 `-O3` | Nothing, and no gain. |
 | BMv2 with the log patch | Nothing: `BmLogLevel` logs the same lines. |
+| tcmalloc or jemalloc by `LD_PRELOAD` | Nothing: the same results ([Memory allocator](#memory-allocator)). |
 
 The first four are no good default for the image or `install.sh`, which serve
 learning and debugging first, so they keep their flags; the log patch costs
 nothing, so both apply it.
+
+### Memory allocator
+
+BMv2 allocates and frees memory for every packet (the packet, its buffer, the
+bignums of its fields), and so does ns-3 for its packets and events. A faster
+`malloc` than glibc's saves time without a rebuild: start the simulation with
+tcmalloc (from gperftools) or jemalloc preloaded.
+
+```bash
+sudo apt install libtcmalloc-minimal4t64     # Ubuntu 24.04 and 26.04; or libjemalloc2
+LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libtcmalloc_minimal.so.4 ./ns3 run "p4-benchmark --topo=fattree --k=8"
+```
+
+In the image, as root: `apt-get update && apt-get install -y libtcmalloc-minimal4t64`.
+On arm64 the library is in `/usr/lib/aarch64-linux-gnu`. jemalloc is
+`/usr/lib/x86_64-linux-gnu/libjemalloc.so.2`.
+
+Switch frames per wall-clock second (December 2026, ns-3.39 default build, BMv2
+with the log patch and the field-write fast path, one CPU, median of 5 rounds
+taking turns):
+
+| Scenario | glibc 2.39 | tcmalloc 2.15 | jemalloc 5.3 | Peak memory: glibc / tcmalloc / jemalloc |
+|---|--:|--:|--:|--:|
+| One switch | 157,900 | 1.03 times | 1.03 times | 33 / 37 / 34 MB |
+| Fat tree k=4 | 252,500 | 1.06 times | 1.06 times | 54 / 58 / 56 MB |
+| Fat tree k=8 | 232,900 | 1.10 times | 1.08 times | 133 / 134 / 133 MB |
+| Fat tree k=16 | 198,900 | 1.14 times | 1.10 times | 634 / 579 / 599 MB |
+
+ns-3.49 gains about as much: one switch 1.02 times, fat trees 1.07 (k=4) and
+1.09 times (k=8), median of 3 rounds. With either allocator all 52 example runs
+of the tests write the same files and print the same output as with glibc, and
+the test suites pass.
 
 ## Recommendations
 
@@ -375,6 +408,7 @@ Ranked by gain for the cost.
 | 4 | Done: the soft limit of open files rises to the hard limit when the first switch starts | more than about 330 switches (120 with the runtime CLI) without `ulimit -n`; k=20 runs | – |
 | 5 | Done: the cores find the PHV fields and P4 objects they use once per program | v1model: one switch 6.6 %, fat trees 12 % (k=4) and 14 % (k=8); one switch with PSA 9.7 %, the pipeline core 4.2 %, PNA 2.3 % | – |
 | 6 | Use switched-Ethernet ports instead of CSMA bridge ports | 25 to 30 % per packet; no CSMA losses at line rate | a choice in the user's script |
+| 7 | Run with tcmalloc or jemalloc preloaded ([Memory allocator](#memory-allocator)) | one switch 3 %, fat trees 6 % (k=4) to 14 % (k=16), the same results | an Ubuntu package; `LD_PRELOAD` |
 | – | BMv2 `-O3`, `--disable-elogger` | none | – |
 
 A BMv2 without the patch (an earlier image or `install.sh`, p4lang/tutorials)
