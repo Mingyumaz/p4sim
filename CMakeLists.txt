@@ -269,3 +269,75 @@ if(TARGET ${libp4sim})
     target_include_directories(${libp4sim} BEFORE INTERFACE "$<BUILD_INTERFACE:${p4sim_bm_overlay}>")
   endif()
 endif()
+
+# The build compiles the P4 programs of the folders in P4SIM_P4_DIRS (default:
+# scratch/, with its subfolders) with p4c: each .p4 file that declares a main
+# ("... ) main;") becomes a .json of the same name next to it. The compiler
+# follows the architecture that the program includes, or another .p4 file of
+# its folder: <v1model.p4> p4c-bm2-ss, <psa.p4> or <bmv2/psa.p4> p4c-bm2-psa,
+# <pna.p4> or <bmv2/pna.p4> p4c-bm2-pna. A program is compiled again when a .p4
+# file of its folder changes (not when a file of another folder that it
+# includes changes). P4sim depends on these programs, so that "./ns3 run" compiles them
+# before it starts a simulation. The P4 programs of examples/ and test/ come
+# compiled and are not touched.
+option(P4SIM_COMPILE_P4 "Compile the P4 programs in P4SIM_P4_DIRS with p4c" ON)
+set(P4SIM_P4_DIRS "${PROJECT_SOURCE_DIR}/scratch"
+    CACHE STRING "Folders (separated by ;) whose P4 programs the build compiles with p4c")
+if(P4SIM_COMPILE_P4 AND TARGET ${libp4sim})
+  set(p4sim_p4_jsons)
+  foreach(p4_dir ${P4SIM_P4_DIRS})
+    file(GLOB_RECURSE p4_files CONFIGURE_DEPENDS "${p4_dir}/*.p4")
+    foreach(p4_file ${p4_files})
+      file(READ "${p4_file}" p4_text)
+      if(NOT p4_text MATCHES "[)][ \t\r\n]*main[ \t\r\n]*;")
+        continue() # included by a program, not one itself
+      endif()
+      get_filename_component(p4_folder "${p4_file}" DIRECTORY)
+      file(GLOB p4_folder_files "${p4_folder}/*.p4")
+      file(RELATIVE_PATH p4_name "${PROJECT_SOURCE_DIR}" "${p4_file}")
+      set(p4_arch_include "#include[ \t]*<(bmv2/)?(v1model|psa|pna)[.]p4>")
+      set(p4_arch_text "${p4_text}")
+      if(NOT p4_arch_text MATCHES "${p4_arch_include}")
+        set(p4_arch_text "")
+        foreach(p4_other ${p4_folder_files})
+          file(READ "${p4_other}" p4_other_text)
+          string(APPEND p4_arch_text "${p4_other_text}")
+        endforeach()
+      endif()
+      if(p4_arch_text MATCHES "${p4_arch_include}")
+        if(CMAKE_MATCH_2 STREQUAL "v1model")
+          set(p4_compiler p4c-bm2-ss)
+        else()
+          set(p4_compiler p4c-bm2-${CMAKE_MATCH_2})
+        endif()
+      else()
+        message(WARNING "P4sim: ${p4_name} is not compiled: it includes none of v1model.p4, "
+                        "psa.p4 and pna.p4")
+        continue()
+      endif()
+      string(REPLACE "-" "_" p4_compiler_var "P4SIM_${p4_compiler}")
+      find_program(${p4_compiler_var} ${p4_compiler})
+      if(NOT ${p4_compiler_var})
+        message(WARNING "P4sim: ${p4_name} is not compiled: it needs ${p4_compiler}, "
+                        "which is not installed")
+        continue()
+      endif()
+      string(REGEX REPLACE "[.]p4$" ".json" p4_json "${p4_file}")
+      add_custom_command(
+        OUTPUT "${p4_json}"
+        COMMAND ${${p4_compiler_var}} --p4v 16 -o "${p4_json}" "${p4_file}"
+        DEPENDS ${p4_folder_files}
+        WORKING_DIRECTORY "${p4_folder}"
+        COMMENT "Compiling ${p4_name} with ${p4_compiler}"
+        VERBATIM
+      )
+      list(APPEND p4sim_p4_jsons "${p4_json}")
+    endforeach()
+  endforeach()
+  list(LENGTH p4sim_p4_jsons p4sim_p4_count)
+  message(STATUS "P4sim: the build compiles ${p4sim_p4_count} P4 programs in ${P4SIM_P4_DIRS}")
+  if(p4sim_p4_jsons)
+    add_custom_target(p4sim-p4-programs ALL DEPENDS ${p4sim_p4_jsons})
+    add_dependencies(${libp4sim} p4sim-p4-programs)
+  endif()
+endif()

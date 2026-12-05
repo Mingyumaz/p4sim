@@ -175,6 +175,7 @@ A switch has two kinds of port, which can be mixed. The port number is the order
 | `p4-basic-tunnel` | A tunnel with a custom header |
 | `p4-firewall` | A stateful TCP firewall |
 | `p4-ecn`, `p4-mri`, `p4-multicast` | The p4lang tutorials `ecn`, `mri` and `multicast`, with their solutions unchanged; they also check your own solution |
+| `p4-int` | In-band network telemetry (INT-MD over UDP): hop latency and queue of each switch, reported to a collector |
 | `p4-spine-leaf-topo` | A spine-leaf network with ECMP load balancing |
 | `p4-topo-fattree` | A generated k-ary fat tree with its flow tables |
 | `p4-priority-queues` | Strict-priority queues, with the classification in the P4 program |

@@ -45,6 +45,7 @@ port, set up by `SwitchedEthernetHelper`; and **bridge** ports, ordinary ns-3 de
 | `p4-source-routing` | Source routing with a header stack; `--path` gives the egress ports, and a frame without source routes is dropped (tutorial `source_routing` [6]) | v1model | CSMA | `source_routing` |
 | `p4-ecn` | ECN: a switch marks the ECN-capable packets that find a long queue, while another flow congests a 512 kbps link (tutorial `ecn` [8]); `--json` runs your own solution | v1model | switched Ethernet | `ecn` |
 | `p4-mri` | Multi-hop route inspection: every switch adds its ID and queue depth to an IPv4 option (tutorial `mri` [9]); `--json` runs your own solution | v1model | switched Ethernet | `mri` |
+| `p4-int` | In-band network telemetry, INT-MD over UDP with the headers of the INT specification 2.1 [19]: the source switch adds the INT headers to a watched flow, every switch its ID, ports, hop latency and queue, and the sink removes them again, so that the receiver gets the packets as they were sent; the sink sends a report of each packet to a collector. While another flow congests a 10 Mbps link, the reports show the queue and the hop latency of its switch | v1model | switched Ethernet | `int` |
 | `p4-multicast` | Frames to unknown addresses go to a multicast group, without the copy for the ingress port; the hosts learn MAC addresses through it with ARP (tutorial `multicast` [10]); `--json` runs your own solution, `--arch=3` the pipeline core | v1model | switched Ethernet | `multicast` |
 | `p4-queue-test` | Three UDP flows with different priorities through one switch | v1model | P4 point-to-point | `qos` |
 | `p4-priority-queues` | Strict-priority queues: the P4 program maps a UDP port to priority 7, so a small flow passes a congested port without queueing delay; the egress counts time in the queue and queue depth per queue in registers. `--priority=0` puts both flows in one queue | v1model | switched Ethernet | `queueing` |
@@ -246,3 +247,5 @@ in `examples/CMakeLists.txt`, and a line in `test/examples-to-run.py`.
 17. Z. Yu et al.: Programmable Packet Scheduling with a Single Queue. ACM SIGCOMM 2021
 18. J. C. R. Bennett, H. Zhang: Hierarchical Packet Fair Queueing Algorithms. IEEE/ACM
     Transactions on Networking, 1997
+19. [In-band Network Telemetry (INT) Dataplane Specification, version 2.1](https://github.com/p4lang/p4-applications/tree/master/telemetry/specs),
+    P4.org Applications Working Group, 2020

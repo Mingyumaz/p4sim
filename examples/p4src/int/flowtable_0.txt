@@ -1,0 +1,7 @@
+# Switch s1 of p4-int: the INT source of the flow from h1 to h2 (UDP port 5000),
+# with at most 8 hops. Port 0: h1; port 1: s2.
+table_set_default MyEgress.int_switch_id MyEgress.set_switch_id 1
+table_add MyIngress.ipv4_lpm MyIngress.ipv4_forward 10.0.1.1/32 => 08:00:00:00:01:01 0
+table_add MyIngress.ipv4_lpm MyIngress.ipv4_forward 10.0.2.0/24 => 08:00:00:00:02:00 1
+table_add MyIngress.ipv4_lpm MyIngress.ipv4_forward 10.0.3.0/24 => 08:00:00:00:02:00 1
+table_add MyIngress.int_watchlist MyIngress.int_source 0 10.0.1.1 10.0.3.2 5000 => 8
