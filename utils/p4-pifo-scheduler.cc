@@ -61,6 +61,16 @@ P4PifoScheduler::Configure(uint32_t switchId, size_t capacity, size_t nbPrioriti
                                                               : Pifos::DropPolicy::LARGEST_RANK);
 }
 
+void
+P4PifoScheduler::DoDispose()
+{
+    if (m_pifos)
+    {
+        m_pifos->Clear();
+    }
+    P4QueueScheduler::DoDispose();
+}
+
 std::vector<P4SchedulerField>
 P4PifoScheduler::GetInputFields() const
 {

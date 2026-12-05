@@ -82,22 +82,21 @@ line (bridge ports only, the old timing model) and gets no more changes.
   v1model and PSA switches. The PNA NIC keeps queues of its own, the pipeline
   core has none, and the VOQ + fabric traffic manager is a path of its own and
   stays apart. PSA could map `class_of_service` to a queue (psa_switch does not).
-  - `GetQueueScheduler()` hands out a `Ptr`: one kept after the switch is
-    destroyed keeps the packets still queued, and their destructor reaches the
-    destroyed switch (BMv2's `Packet` returns its PHV there). The core should
-    empty the queues when it is destroyed; this needs a way to clear a scheduler.
   - PIFO trees (`ns3::P4PifoTreeScheduler`) schedule (`p4-pifo-hpfq`) and shape
     (token buckets and backlog limits per node, `NodeRates` and `NodeLimits`,
-    `p4-pifo-shaping`; times from the program, `ShapingFields`). Open: an
-    example of a minimum rate (in the PIFO paper a scheduling transaction, no
-    shaping: the class's rank says whether it is still below its rate, from a
-    token bucket in the ingress); the scheduling transactions of the parent at
+    also per port and at run time with `SetNodeRate` and `SetNodeLimit`,
+    `p4-pifo-shaping`; times from the program, `ShapingFields`); a PIFO gives
+    minimum rates from a token bucket in the ingress (`p4-pifo-minrate`). Open:
+    the scheduling transactions of the parent at
     the time a shaped element comes out, as in the PIFO paper (here the ranks
     and times come from the ingress; only the built-in buckets run then);
-    buckets and limits per port, and changing them at run time (a command or
-    an API); a bucket below the root that holds its node's packets at the
+    a runtime CLI command for the buckets and limits (now only the API); a
+    bucket below the root that holds its node's packets at the
     output, as Linux `tbf` (now it holds the node's references in front of
-    the parent, which may send those that wait there back to back). Not
+    the parent, which may send those that wait there back to back);
+    `set_queue_rate` of `P4StrictPriorityScheduler` during the simulation
+    takes effect at the port's next dequeue, as in BMv2 (a port waiting for a
+    rate-limited packet keeps the time of the old rate). Not
     planned: a P4 program per node
     that runs at enqueue and dequeue (as PIFO-TM), one tree shape per port,
     changing the tree at run time, and dropping the largest rank in a full tree

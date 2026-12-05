@@ -205,6 +205,14 @@ build_lib_example(
   LIBRARIES_TO_LINK ${P4SIM_BASE_LIBS}
 )
 
+# Minimum rate guarantees: a token bucket per flow in the ingress gives the
+# ranks of a PIFO (a scheduling transaction, no shaping)
+build_lib_example(
+  NAME p4-pifo-minrate
+  SOURCE_FILES p4-pifo-minrate.cc
+  LIBRARIES_TO_LINK ${P4SIM_BASE_LIBS}
+)
+
 # What makes up the one-way delay through a P4 switch
 build_lib_example(
   NAME p4-latency

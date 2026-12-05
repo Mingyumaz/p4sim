@@ -57,6 +57,7 @@ port, set up by `SwitchedEthernetHelper`; and **bridge** ports, ordinary ns-3 de
 | `p4-pifo-edf` | Earliest deadline first: the rank is the arrival time plus the deadline of the packet's class (1, 2 and 4 ms, from the flow table); three UDP flows keep a 100 Mbps port 94 % busy. FIFO, SP-PIFO, AIFO and PIFO side by side; the egress counts the packets that waited longer than their deadline | v1model | switched Ethernet | `edf`, `pifo_approx` |
 | `p4-pifo-hpfq` | Hierarchical fair queueing [18] with a PIFO tree (`QueueScheduler` `ns3::P4PifoTreeScheduler`, `root(a(a1,a2),b)`): classes A and B share a 100 Mbps port 1:1, flows A1 and A2 share class A 1:1; the ingress computes a rank per level and the egress keeps a virtual time per node. Next to it, flat STFQ with weights 1:1:2. Both give 25:25:50 %; when A1 stops, flat STFQ gives B1 two thirds, the tree keeps half for class A | v1model | switched Ethernet | `hpfq`, `stfq` |
 | `p4-pifo-shaping` | Strict priority with a rate limit, by shaping in a PIFO tree [13] (`root(a,b)`): class A has priority, and the token bucket of its node (`NodeRates=a:30Mbps`) limits how often the root schedules it; at most 32 packets per class (`NodeLimits`). The P4 program only classifies. Two UDP flows of 80 Mbps into 100 Mbps: with the limit of 30 Mbps, A gets 30 and B the rest; when B stops, A still gets only 30 and the port idles. Next to it, the same tree without the limit: A takes what it sends | v1model | switched Ethernet | `shaping` |
+| `p4-pifo-minrate` | Minimum rate guarantees with one PIFO [13], a scheduling transaction without shaping: the ingress keeps a token bucket per flow (registers, the guaranteed rates from the flow table) and gives a packet rank 0 while its flow is within its rate, else rank 1. Flows of 50 and 150 Mbps into 100 Mbps, with 40 and 20 Mbps guaranteed: each gets at least its guarantee, and the rest of the port goes to the packets above their rates in their order of arrival. `--scheduler=strict` serves one FIFO: the flows share the port by their arrival rates, so the first gets about a quarter, below its guarantee | v1model | switched Ethernet | `minrate` |
 | `p4-spine-leaf-topo` | A spine-leaf network with ECMP load balancing (tutorial `load_balance` [7]) | v1model | CSMA and P4 point-to-point | `load_balance` |
 | `p4-topo-fattree` | A k-ary fat tree with generated flow tables (`FattreeTopoHelper`, `BuildFlowtableHelper`); `--model=1` runs ns-3 bridges instead | v1model | CSMA and P4 point-to-point | `fat-tree` |
 | `topo-fattree` | The same fat tree from plain ns-3 nodes, without P4, as a baseline | – | CSMA | – |
@@ -197,6 +198,19 @@ both phases, and ns-3.49 gives the same numbers; with `--limit=10Mbps` or
 the rates over a window as they are. Until the bucket was built in, `shaping.p4`
 computed the same shaper with registers (`ShapingFields`); the bucket gives the
 same numbers and drops.
+
+`p4-pifo-minrate` sends Poisson traffic of 1000-byte UDP packets (1042-byte
+frames, the bytes the buckets count) for 2 s and measures from 0.2 s on. The
+rates of the frames that arrived, in Mbps (ns-3.39, default arguments):
+
+| Flow | Sends | Guaranteed | PIFO with ranks | One FIFO (`--scheduler=strict`) |
+|---|--:|--:|--:|--:|
+| 0 | 50 | 40 | 40.0 | 24.6 |
+| 1 | 150 | 20 | 60.0 | 75.4 |
+
+With the ranks, flow 0 gets its 40 Mbps and flow 1 the rest of the port. A FIFO
+shares the port by the arrival rates: flow 0 gets a quarter, below its
+guarantee. ns-3.49 gives the same numbers.
 
 Results of the examples in the paper are in
 [p4sim-artifact-icns3](https://github.com/HapCommSys/p4sim-artifact-icns3).

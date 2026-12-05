@@ -601,6 +601,12 @@ P4SwitchCore::~P4SwitchCore()
     // In case P4SwitchNetDevice::DoDispose() did not: the Thrift server keeps
     // running and must not reach this switch any more
     StopThriftServices();
+    // A queued packet returns its PHV to this switch when it is freed: free
+    // them now, as someone may keep the scheduler (GetQueueScheduler())
+    if (m_queueScheduler)
+    {
+        m_queueScheduler->Dispose();
+    }
 }
 
 bm::RuntimeInterface::ErrorCode
@@ -2055,6 +2061,11 @@ P4SwitchCore::Required(PhvField field, std::string_view name) const
 }
 
 void
+P4SwitchCore::QueuesChanged(uint32_t /* port */)
+{
+}
+
+void
 P4SwitchCore::reset_target_state_()
 {
     NS_LOG_DEBUG("Resetting simple_switch target-specific state");
@@ -2143,6 +2154,11 @@ P4SwitchCore::SetQueueScheduler(Ptr<P4QueueScheduler> scheduler)
                     "Switch ID " << m_p4SwitchId
                                  << ": SetQueueScheduler() after the switch has started");
     scheduler->Configure(m_p4SwitchId, m_queueBufferSize, m_nbQueuesPerPort);
+    scheduler->SetWakeCallback(MakeCallback(&P4SwitchCore::QueuesChanged, this));
+    if (m_queueScheduler && m_queueScheduler != scheduler)
+    {
+        m_queueScheduler->Dispose(); // so it no longer calls this switch
+    }
     m_queueScheduler = scheduler;
 }
 

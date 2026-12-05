@@ -89,6 +89,13 @@ class P4CorePsa : public P4SwitchCore
     void ScheduleEgressIfNeeded(uint32_t port);
 
     /**
+     * @brief The scheduler says the next packet of \p port may leave at
+     * another time: ScheduleEgressIfNeeded() if the port has packets.
+     * @param port  The egress port.
+     */
+    void QueuesChanged(uint32_t port) override;
+
+    /**
      * @brief Callback invoked when link serialisation of a packet finishes.
      *
      * Marks the port free and calls ScheduleEgressIfNeeded() to drain the

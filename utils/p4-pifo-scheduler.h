@@ -74,6 +74,9 @@ class P4PifoScheduler : public P4QueueScheduler
     size_t GetCapacity(size_t port, size_t priority) const override;
     uint64_t GetRate(size_t port, size_t priority) const override;
 
+  protected:
+    void DoDispose() override;
+
   private:
     /// Print once per command that \p command does not apply to PIFOs
     void WarnIgnored(const std::string& command);

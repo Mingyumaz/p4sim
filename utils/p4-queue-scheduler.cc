@@ -38,6 +38,28 @@ P4QueueScheduler::GetOutputFields() const
     return {};
 }
 
+void
+P4QueueScheduler::SetWakeCallback(Callback<void, uint32_t> wake)
+{
+    m_wake = wake;
+}
+
+void
+P4QueueScheduler::Wake(uint32_t port) const
+{
+    if (!m_wake.IsNull())
+    {
+        m_wake(port);
+    }
+}
+
+void
+P4QueueScheduler::DoDispose()
+{
+    m_wake = MakeNullCallback<void, uint32_t>();
+    Object::DoDispose();
+}
+
 TypeId
 P4StrictPriorityScheduler::GetTypeId()
 {
@@ -58,6 +80,16 @@ P4StrictPriorityScheduler::Configure(uint32_t switchId, size_t capacity, size_t 
                                                                             capacity,
                                                                             OneWorker(),
                                                                             nbPriorities);
+}
+
+void
+P4StrictPriorityScheduler::DoDispose()
+{
+    if (m_queues)
+    {
+        m_queues->clear();
+    }
+    P4QueueScheduler::DoDispose();
 }
 
 size_t

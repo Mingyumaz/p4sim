@@ -9,6 +9,7 @@
 #ifndef P4_QUEUE_SCHEDULER_H
 #define P4_QUEUE_SCHEDULER_H
 
+#include "ns3/callback.h"
 #include "ns3/nstime.h"
 #include "ns3/object.h"
 #include "ns3/p4-queue.h"
@@ -245,6 +246,37 @@ class P4QueueScheduler : public Object
      */
     virtual uint64_t GetRate(size_t port, size_t priority) const = 0;
     /// \}
+
+    /**
+     * \brief Set the function that the scheduler calls with a port whose next
+     * packet may leave at another time than GetNextDequeueTime() said, because
+     * something other than Enqueue() and Dequeue() changed its queues: a rate
+     * set during the simulation, for example. The switch then asks again. The
+     * switch sets it in SetQueueScheduler().
+     * \param wake the function; called with the port
+     */
+    void SetWakeCallback(Callback<void, uint32_t> wake);
+
+  protected:
+    /**
+     * \brief Tell the switch that the next packet of \p port may leave at
+     * another time (SetWakeCallback())
+     * \param port the egress port
+     */
+    void Wake(uint32_t port) const;
+
+    /**
+     * \brief Free the packets in the queues. The switch disposes its scheduler
+     * before it is destroyed, as a packet returns its PHV to its switch when it
+     * is freed; so a scheduler that someone keeps (GetQueueScheduler()) holds
+     * no packet once the switch is gone. A scheduler that holds packets frees
+     * them here and calls this function of its base; its counters and settings
+     * stay, so that they can be read afterwards.
+     */
+    void DoDispose() override;
+
+  private:
+    Callback<void, uint32_t> m_wake; ///< SetWakeCallback()
 };
 
 /**
@@ -283,6 +315,9 @@ class P4StrictPriorityScheduler : public P4QueueScheduler
     int SetAllRates(uint64_t pps) override;
     size_t GetCapacity(size_t port, size_t priority) const override;
     uint64_t GetRate(size_t port, size_t priority) const override;
+
+  protected:
+    void DoDispose() override;
 
   private:
     /// The queues have one worker: the simulation
