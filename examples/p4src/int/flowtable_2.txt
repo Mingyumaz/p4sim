@@ -1,0 +1,11 @@
+# Switch s3 of p4-int: the INT sink at the port of h2. Mirroring session 1 sends
+# the reports to the collector, from the address 10.0.3.254 of s3 to UDP port
+# 32766. Port 0: h2; port 1: the collector; port 2: s2.
+table_set_default MyEgress.int_switch_id MyEgress.set_switch_id 3
+table_add MyIngress.ipv4_lpm MyIngress.ipv4_forward 10.0.3.2/32 => 08:00:00:00:03:02 0
+table_add MyIngress.ipv4_lpm MyIngress.ipv4_forward 10.0.3.100/32 => 08:00:00:00:03:64 1
+table_add MyIngress.ipv4_lpm MyIngress.ipv4_forward 10.0.1.0/24 => 08:00:00:00:02:00 2
+table_add MyIngress.ipv4_lpm MyIngress.ipv4_forward 10.0.2.0/24 => 08:00:00:00:02:00 2
+table_add MyIngress.int_sink_ports MyIngress.int_sink 0 => 1
+mirroring_add 1 1
+table_set_default MyEgress.int_report MyEgress.send_int_report 08:00:00:00:03:00 08:00:00:00:03:64 10.0.3.254 10.0.3.100 32766

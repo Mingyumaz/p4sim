@@ -34,20 +34,23 @@ flow table, [`flowtable.txt`](../examples/p4src/hello/flowtable.txt), fills it.
 
 ## 2. Change the flow table
 
-Copy the three files, so that the originals stay as they are:
+Copy the program and its flow table into a folder of `scratch/`, so that the originals
+stay as they are:
 
 ```bash
-mkdir my-switch
-cp contrib/p4sim/examples/p4src/hello/hello.p4 my-switch/my.p4
-cp contrib/p4sim/examples/p4src/hello/hello.json my-switch/my.json
-cp contrib/p4sim/examples/p4src/hello/flowtable.txt my-switch/my.txt
+mkdir scratch/my-switch
+cp contrib/p4sim/examples/p4src/hello/hello.p4 scratch/my-switch/my.p4
+cp contrib/p4sim/examples/p4src/hello/flowtable.txt scratch/my-switch/my.txt
 ```
 
-Delete the line of `00:00:00:00:00:02` in `my-switch/my.txt`. Nobody reaches host 1 any
-more, so host 1 gets no replies either:
+The build compiles the P4 programs in `scratch/` with p4c: `./ns3 run` writes
+`scratch/my-switch/my.json` before the simulation starts (step 3).
+
+Delete the line of `00:00:00:00:00:02` in `scratch/my-switch/my.txt`. Nobody reaches
+host 1 any more, so host 1 gets no replies either:
 
 ```console
-$ ./ns3 run "p4-hello --json=my-switch/my.json --flowTable=my-switch/my.txt"
+$ ./ns3 run "p4-hello --json=scratch/my-switch/my.json --flowTable=scratch/my-switch/my.txt"
 ...
 replies     to 0  to 1  to 2
   host 0      -   0/3   3/3
@@ -62,13 +65,13 @@ P4sim runs them in the process, as the CLI would ([switch.md](switch.md#pipeline
 prints each command that fails, with its file and line and the CLI's message, and continues:
 
 ```
-my-switch/my.txt:3: table_add dmac foward 00:00:00:00:00:02 => 1
+scratch/my-switch/my.txt:3: table_add dmac foward 00:00:00:00:00:02 => 1
     Error: Table dmac has no action foward
 ```
 
 ## 3. Change the P4 program
 
-In `my-switch/my.p4`, drop what port 0 sends to port 2:
+In `scratch/my-switch/my.p4`, drop what port 0 sends to port 2:
 
 ```p4
     apply {
@@ -79,12 +82,13 @@ In `my-switch/my.p4`, drop what port 0 sends to port 2:
     }
 ```
 
-The simulation reads the compiled JSON, not the `.p4` file, so compile after each change
-(no rebuild of ns-3 is needed). With the flow table of step 1:
+The simulation reads the compiled JSON, not the `.p4` file. `./ns3 run` compiles the
+program again after each change, and stops with p4c's message if it has an error. With
+the flow table of step 1:
 
 ```console
-$ p4c-bm2-ss --p4v 16 -o my-switch/my.json my-switch/my.p4
-$ ./ns3 run "p4-hello --json=my-switch/my.json"
+$ ./ns3 run "p4-hello --json=scratch/my-switch/my.json"
+[  0%] Compiling scratch/my-switch/my.p4 with p4c-bm2-ss
 ...
   host 0      -   3/3   0/3
   host 1     3/3    -   3/3
@@ -92,8 +96,18 @@ $ ./ns3 run "p4-hello --json=my-switch/my.json"
 [FAIL] 4 of 6 pairs of hosts reach each other
 ```
 
-Use `p4c-bm2-psa` for PSA and `p4c-bm2-pna` for PNA, and tell P4sim the architecture:
-`--ns3::P4SwitchNetDevice::P4SwitchArch=1` (PSA) or `2` (PNA).
+The build takes the compiler from the architecture that the program includes:
+`p4c-bm2-ss` for `v1model.p4`, `p4c-bm2-psa` for `psa.p4` and `p4c-bm2-pna` for
+`pna.p4`. Tell P4sim the architecture too: `--ns3::P4SwitchNetDevice::P4SwitchArch=1`
+(PSA) or `2` (PNA).
+
+- A program outside `scratch/` you compile yourself, e.g.
+  `p4c-bm2-ss --p4v 16 -o my.json my.p4`, or you add its folder to the CMake variable
+  `P4SIM_P4_DIRS` (default `scratch/`, separated by `;`).
+- The build compiles a program again when a `.p4` file of its folder changes, not when
+  a file that it includes from another folder changes.
+- `-DP4SIM_COMPILE_P4=OFF` turns this off; add it after `--` to your
+  `./ns3 configure` command.
 
 ## 4. Look inside
 
@@ -111,8 +125,9 @@ grep "Table 'MyIngress" /tmp/bmv2-9090-pipeline.log.txt   # the Thrift port of t
 
 ## 5. Write your own simulation
 
-Copy [`p4-hello.cc`](../examples/p4-hello.cc) to `scratch/my-sim.cc` and run
-`./ns3 run my-sim`; ns-3 compiles it. Its five parts are: the switch, the links, the
+Copy [`p4-hello.cc`](../examples/p4-hello.cc) to `scratch/my-sim/my-sim.cc`, with your
+P4 program and flow table in the same folder, and run `./ns3 run my-sim`; the build
+compiles both. Its five parts are: the switch, the links, the
 addresses, the traffic, the result. The rules that most first programs miss:
 
 - **Ports** are numbered in the order in which the links are added to the switch.
@@ -139,6 +154,7 @@ addresses, the traffic, the result. The rules that most first programs miss:
 | | `p4-multicast` | multicast groups; your own solution of the p4lang exercise with `--json` |
 | Advanced | `p4-priority-queues`, `p4-latency` | queues and timing |
 | | `p4-ecn`, `p4-mri` | queue depth in the P4 program: ECN marks, in-band records |
+| | `p4-int` | in-band network telemetry: headers of the INT specification, clones as reports |
 | | `p4-spine-leaf-topo`, `p4-topo-fattree` | ECMP, generated topologies and tables |
 | | `p4-voq-fabric-*` | the traffic manager |
 
@@ -156,4 +172,4 @@ test a P4 program with packets (`.stf` files).
 | `Invalid table operation (NO_TABLE_KEY)`, `needs 0 key fields` | The table has no key: use `table_set_default` |
 | `failed to load P4 JSON ...` | The JSON is missing, or compiled for another architecture than `P4SwitchArch` |
 | No error, but no replies | Read the pipeline log (step 4): a table that misses, a wrong port, or a destination MAC address that no host has |
-| A change of the program has no effect | It is not compiled, or the simulation reads another JSON |
+| A change of the program has no effect | It is not compiled (it is outside `scratch/`, or `./ns3 configure` printed a warning about it), or the simulation reads another JSON |

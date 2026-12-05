@@ -79,6 +79,11 @@ run. To keep it, give the container a name instead
 
 ## Compile P4 programs
 
+The build compiles the P4 programs in `scratch/` itself
+([getting-started.md](getting-started.md#3-change-the-p4-program)): put a program into the
+mounted folder of your simulation, and `./ns3 run` writes its JSON next to it (the JSON
+belongs to root). Other programs:
+
 ```bash
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/work -w /work p4sim \
     p4c-bm2-ss --p4v 16 -o my_program.json my_program.p4

@@ -33,6 +33,7 @@ cpp_examples = [
     ("p4-source-routing", "True", "False"),
     ("p4-ecn", "True", "False"),
     ("p4-mri", "True", "False"),
+    ("p4-int", "True", "False"),
     ("p4-multicast", "True", "False"),
     ("p4-multicast --arch=3", "True", "False"),
     ("p4-queue-test", "True", "False"),

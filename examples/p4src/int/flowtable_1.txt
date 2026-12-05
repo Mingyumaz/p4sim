@@ -1,0 +1,5 @@
+# Switch s2 of p4-int: an INT transit hop. Port 0: h3; port 1: s1; port 2: s3.
+table_set_default MyEgress.int_switch_id MyEgress.set_switch_id 2
+table_add MyIngress.ipv4_lpm MyIngress.ipv4_forward 10.0.2.3/32 => 08:00:00:00:02:03 0
+table_add MyIngress.ipv4_lpm MyIngress.ipv4_forward 10.0.1.0/24 => 08:00:00:00:01:00 1
+table_add MyIngress.ipv4_lpm MyIngress.ipv4_forward 10.0.3.0/24 => 08:00:00:00:03:00 2

@@ -122,6 +122,13 @@ build_lib_example(
   LIBRARIES_TO_LINK ${P4SIM_BASE_LIBS}
 )
 
+# 4 hosts, 3 switches — in-band network telemetry (INT-MD over UDP) with reports
+build_lib_example(
+  NAME p4-int
+  SOURCE_FILES p4-int.cc
+  LIBRARIES_TO_LINK ${P4SIM_BASE_LIBS}
+)
+
 # 4 hosts, 1 switch — multicast to a group of ports (tutorial multicast)
 build_lib_example(
   NAME p4-multicast

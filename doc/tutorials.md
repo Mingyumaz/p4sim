@@ -72,11 +72,13 @@ A default entry (`"default_action": true`) becomes `table_set_default <table> <a
 ## Your own solution
 
 `p4-ecn`, `p4-mri` and `p4-multicast` take your own solution of the exercise and run
-their checks on it, with the network and table entries of the table above:
+their checks on it, with the network and table entries of the table above. Put it into
+a folder of `scratch/`; the build compiles it
+([getting-started.md](getting-started.md#3-change-the-p4-program)):
 
 ```bash
-p4c-bm2-ss --p4v 16 -o ecn.json ecn.p4   # your ecn.p4
-./ns3 run "p4-ecn --json=$PWD/ecn.json"
+mkdir -p scratch/ecn && cp ecn.p4 scratch/ecn/   # your ecn.p4
+./ns3 run "p4-ecn --json=scratch/ecn/ecn.json"
 ```
 
 The checks show what is missing: for an `ecn.p4` that marks nothing, `p4-ecn` reports
