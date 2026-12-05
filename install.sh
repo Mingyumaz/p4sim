@@ -45,10 +45,10 @@ BMV2_REBUILD=${BMV2_REBUILD:-0}
 LOGDIR=${LOGDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/p4sim-install}
 BMV2_VERSION=1.15.8
 # How BMv2 is built (log-level-check: patches/bmv2-log-level-check.patch,
-# meter-clock: patches/bmv2-meter-clock.patch, field-fast-path:
-# patches/bmv2-field-fast-path.patch); a change rebuilds a BMv2 that install.sh
-# built
-BMV2_RECIPE="shared-only,simple_switch+psa_switch,log-level-check,meter-clock,field-fast-path"
+# meter-clock: patches/bmv2-meter-clock.patch, field-fast-path-2: the second
+# version of patches/bmv2-field-fast-path.patch); a change rebuilds a BMv2 that
+# install.sh built
+BMV2_RECIPE="shared-only,simple_switch+psa_switch,log-level-check,meter-clock,field-fast-path-2"
 BMV2_SRC=""                                          # a new private directory per build
 BMV2_STAMP=/usr/local/share/p4sim/bmv2.stamp
 # The Python that gets BMv2's Python modules and python3-thrift: the system's,
