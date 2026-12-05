@@ -23,14 +23,17 @@ ns-3.40 on) builds it with that ns-3 instead.
 
 - The image has the ns-3 modules that P4sim needs (and those that `netanim` needs),
   with tests and examples. BMv2 is built with optimisation, without PI.
-- BMv2 gets two P4sim patches:
+- BMv2 gets three P4sim patches:
   - [patches/bmv2-log-level-check.patch](../patches/bmv2-log-level-check.patch):
     its log macros check the log level before they build their message, so that
     simulations run 1.4 to 1.7 times as fast while the BMv2 log is off
     ([performance.md](performance.md#build-options));
   - [patches/bmv2-meter-clock.patch](../patches/bmv2-meter-clock.patch): its
     meters take their time from P4sim, so that direct meters (`direct_meter`)
-    count simulation time ([switch.md](switch.md#time-and-random-numbers-in-the-p4-program)).
+    count simulation time ([switch.md](switch.md#time-and-random-numbers-in-the-p4-program));
+  - [patches/bmv2-field-fast-path.patch](../patches/bmv2-field-fast-path.patch): its
+    fields write their value into their bytes without copying it, so that
+    simulations run 1.2 to 1.3 times as fast, with the same results.
 
   An image built before a patch works as before, without it, until it is built
   again. A change to a patch rebuilds BMv2 and the ns-3 modules after it.

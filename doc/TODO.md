@@ -175,6 +175,11 @@ the run time in the default build.
     the `Dockerfile` build BMv2 with `patches/bmv2-meter-clock.patch`; with a
     BMv2 installed otherwise, direct meters count wall-clock time, and the
     switch warns.
+  - Upstream fix for BMv2's field writes: `Field::export_bytes()` copies the
+    field's value (a GMP bignum) twice at every write, also when a header is
+    reset; a fast path for 0 and for values of at most 64 bits makes simulations
+    1.1 to 1.3 times as fast, with the same results. Until then, `install.sh` and
+    the `Dockerfile` build BMv2 with `patches/bmv2-field-fast-path.patch`.
   - Find BMv2 with CMake imported targets instead of the fixed `/usr/local/lib`.
   - `set_pkg_config_env.sh` also writes `boost_system.pc` (Boost 1.83,
     `-lboost_system`), which P4sim does not use; Ubuntu 26.04 has Boost 1.90 and
