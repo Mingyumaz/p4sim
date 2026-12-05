@@ -943,8 +943,12 @@ class P4SwitchCore : public bm::Switch
     std::string m_thriftCommand;               //!< Thrift command
     std::shared_ptr<bm::McSimplePreLAG> m_pre; //!< Multicast pre-LAG
 
-    std::vector<Address> m_destinationList; //!< List of addresses (O(log n) search)
-    std::map<Address, int> m_addressMap;    //!< Map for fast lookup
+    std::vector<Address> m_destinationList; //!< The addresses, by index
+    /// The index of each address in m_destinationList, by its type, length and
+    /// bytes (Address::CopyAllTo()). A std::map<Address, int> was slower: in
+    /// ns-3.39, Address::operator< calls GetLength() for each byte.
+    std::unordered_map<std::string, int> m_addressMap;
+
   private:
     /// Look up the scheduler's input and output fields in the loaded program;
     /// end the simulation if one is missing

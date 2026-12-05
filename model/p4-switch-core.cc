@@ -1962,9 +1962,10 @@ std::unique_ptr<bm::Packet>
 P4SwitchCore::ConvertToBmPacket(Ptr<Packet> nsPacket, int inPort)
 {
     int len = nsPacket->GetSize();
-    uint8_t* pkt_buffer = new uint8_t[len];
-    nsPacket->CopyData(pkt_buffer, len);
-    bm::PacketBuffer buffer(len + 512, (char*)pkt_buffer, len);
+    // The frame goes straight into the buffer of the BMv2 packet, behind 512 bytes
+    // of room for headers that the program adds
+    bm::PacketBuffer buffer(len + 512);
+    nsPacket->CopyData(reinterpret_cast<uint8_t*>(buffer.push(len)), len);
     if (m_arrivalNoted && m_targetProfile)
     {
         m_arrivals[m_packetId] = m_notedArrival;
@@ -1972,7 +1973,6 @@ P4SwitchCore::ConvertToBmPacket(Ptr<Packet> nsPacket, int inPort)
     m_arrivalNoted = false;
     std::unique_ptr<bm::Packet> bm_packet(
         new_packet_ptr(inPort, m_packetId++, len, std::move(buffer)));
-    delete[] pkt_buffer;
 
     return bm_packet;
 }
@@ -1980,18 +1980,18 @@ P4SwitchCore::ConvertToBmPacket(Ptr<Packet> nsPacket, int inPort)
 int
 P4SwitchCore::GetAddressIndex(const Address& destination)
 {
-    auto it = m_addressMap.find(destination);
-    if (it != m_addressMap.end())
+    // Addresses with the same type, length and bytes (Address::CopyAllTo()) share
+    // an index
+    uint8_t bytes[Address::MAX_SIZE + 2];
+    uint32_t size = destination.CopyAllTo(bytes, sizeof(bytes));
+    auto [it, added] =
+        m_addressMap.try_emplace(std::string(reinterpret_cast<const char*>(bytes), size),
+                                 static_cast<int>(m_destinationList.size()));
+    if (added)
     {
-        return it->second;
-    }
-    else
-    {
-        int new_index = m_destinationList.size();
         m_destinationList.push_back(destination);
-        m_addressMap[destination] = new_index;
-        return new_index;
     }
+    return it->second;
 }
 
 const Address&
