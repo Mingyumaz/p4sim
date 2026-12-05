@@ -37,6 +37,13 @@ ns-3.40 on) builds it with that ns-3 instead.
 - `--build-arg NS3_FILTER=p4sim` builds the tests and examples of P4sim only, not
   those of the other ns-3 modules, which halves the time of the ns-3 build. The CI
   builds the image this way.
+- `--build-arg NS3_PROFILE=release` builds ns-3 and P4sim with ns-3's `release`
+  profile (`-O3`, without `NS_LOG` and `NS_ASSERT`): simulations run 1.1 to 1.8
+  times as fast, with the same results, but `NS_LOG` and `LogComponentEnable()`
+  print nothing, so the examples print less
+  ([performance.md](performance.md#recommendations)). `optimized` adds
+  `-march=native`: that image runs only on CPUs like the one that built it. The
+  default is `default`.
 - ns-3 is built in two steps, its modules first and then P4sim. After a change to
   P4sim, `docker build` takes the ns-3 modules from the build cache and compiles
   only P4sim.

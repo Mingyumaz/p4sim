@@ -84,6 +84,11 @@ ARG NS3_VERSION=ns-3.39
 ARG NS3_FILTER=
 # "yes" keeps the debug information of the ns-3 build (about 2 GB more)
 ARG DEBUG_INFO=no
+# ns-3's build profile. "default" keeps NS_LOG and NS_ASSERT; "release" builds
+# with -O3 and without them, and runs faster (doc/performance.md);
+# "optimized" adds -march=native, so that the image runs only on CPUs like the
+# one that built it.
+ARG NS3_PROFILE=default
 # The ns-3 modules besides P4sim: those it needs, and netanim and
 # nix-vector-routing for two of its examples
 ARG NS3_MODULES="applications;bridge;csma;point-to-point;traffic-control;netanim;nix-vector-routing"
@@ -91,13 +96,15 @@ ARG NS3_MODULES="applications;bridge;csma;point-to-point;traffic-control;netanim
 RUN git clone --depth 1 -b ${NS3_VERSION} https://github.com/nsnam/ns-3-dev-git.git /ns3
 WORKDIR /ns3
 RUN for i in 1 2; do \
-           ./ns3 configure --enable-tests --enable-examples --enable-modules="$NS3_MODULES" \
+           ./ns3 configure --build-profile="$NS3_PROFILE" --enable-tests --enable-examples \
+               --enable-modules="$NS3_MODULES" \
                ${NS3_FILTER:+--filter-module-examples-and-tests="$NS3_FILTER"} || exit 1; \
        done \
     && ./ns3 build -j ${JOBS:-$(nproc)} \
     && if [ "$DEBUG_INFO" != yes ]; then \
+           suffix=$(sed -n 's/^build_profile_suffix:INTERNAL=//p' cmake-cache/CMakeCache.txt); \
            find build cmake-cache -type f \
-               \( -name '*.o' -o -name '*.so' -o -name 'ns3.*-default' \) \
+               \( -name '*.o' -o -name '*.so' -o -name "ns3.*$suffix" \) \
                -exec strip --strip-debug -p {} + ; \
        fi
 
@@ -107,13 +114,15 @@ COPY . /ns3/contrib/p4sim
 RUN bash contrib/p4sim/set_pkg_config_env.sh \
     && touch /tmp/p4sim-start \
     && for i in 1 2; do \
-           ./ns3 configure --enable-tests --enable-examples --enable-modules="p4sim;$NS3_MODULES" \
+           ./ns3 configure --build-profile="$NS3_PROFILE" --enable-tests --enable-examples \
+               --enable-modules="p4sim;$NS3_MODULES" \
                ${NS3_FILTER:+--filter-module-examples-and-tests="$NS3_FILTER"} || exit 1; \
        done \
     && ./ns3 build -j ${JOBS:-$(nproc)} \
     && if [ "$DEBUG_INFO" != yes ]; then \
+           suffix=$(sed -n 's/^build_profile_suffix:INTERNAL=//p' cmake-cache/CMakeCache.txt); \
            find build cmake-cache -type f -newer /tmp/p4sim-start \
-               \( -name '*.o' -o -name '*.so' -o -name 'ns3.*-default' \) \
+               \( -name '*.o' -o -name '*.so' -o -name "ns3.*$suffix" \) \
                -exec strip --strip-debug -p {} + ; \
        fi \
     && rm /tmp/p4sim-start

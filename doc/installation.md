@@ -100,6 +100,7 @@ Settings, as environment variables (for example `JOBS=4 ns3.39/contrib/p4sim/ins
 |---|---|---|
 | `JOBS` | one per CPU | Parallel build jobs; use fewer on a machine with little memory |
 | `NS3_MODULES` | `p4sim;nix-vector-routing` | The ns-3 modules to build; set it to change the modules of a configured tree |
+| `NS3_PROFILE` | `default` | ns-3's build profile. `release` (`-O3`, without `NS_LOG` and `NS_ASSERT`) runs simulations 1.1 to 1.8 times as fast, with the same results ([performance.md](performance.md#recommendations)); set it to change the profile of a configured tree |
 | `BMV2_REBUILD` | `0` | `1` builds and installs BMv2 1.15.8 even if a BMv2 is installed |
 | `LOGDIR` | `~/.cache/p4sim-install` | Logs: `install.log`, and one file per build part |
 
