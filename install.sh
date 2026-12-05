@@ -10,8 +10,9 @@
 #                    finds its headers and Thrift service libraries: shared
 #                    libraries and the targets simple_switch and psa_switch,
 #                    with patches/bmv2-log-level-check.patch (faster when the
-#                    BMv2 log is off) and patches/bmv2-meter-clock.patch
-#                    (direct meters count simulation time)
+#                    BMv2 log is off), patches/bmv2-meter-clock.patch (direct
+#                    meters count simulation time) and
+#                    patches/bmv2-field-fast-path.patch (faster field writes)
 #   ns-3 + P4sim     the ns-3 modules P4sim needs, with P4sim's tests and
 #                    examples (no netanim, so p4-ipv4-animation is not built)
 #
@@ -39,9 +40,10 @@ BMV2_REBUILD=${BMV2_REBUILD:-0}
 LOGDIR=${LOGDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/p4sim-install}
 BMV2_VERSION=1.15.8
 # How BMv2 is built (log-level-check: patches/bmv2-log-level-check.patch,
-# meter-clock: patches/bmv2-meter-clock.patch); a change rebuilds a BMv2 that
-# install.sh built
-BMV2_RECIPE="shared-only,simple_switch+psa_switch,log-level-check,meter-clock"
+# meter-clock: patches/bmv2-meter-clock.patch, field-fast-path:
+# patches/bmv2-field-fast-path.patch); a change rebuilds a BMv2 that install.sh
+# built
+BMV2_RECIPE="shared-only,simple_switch+psa_switch,log-level-check,meter-clock,field-fast-path"
 BMV2_SRC=""                                          # a new private directory per build
 BMV2_STAMP=/usr/local/share/p4sim/bmv2.stamp
 # The Python that gets BMv2's Python modules and python3-thrift: the system's,
@@ -227,6 +229,10 @@ bmv2_note() {
             echo "Note: this BMv2 lacks patches/bmv2-meter-clock.patch, so direct meters" \
                  "count wall-clock time (doc/switch.md); BMV2_REBUILD=1 installs one with it."
         fi
+        if ! grep -qs 'Fast paths' /usr/local/include/bm/bm_sim/fields.h; then
+            echo "Note: this BMv2 lacks patches/bmv2-field-fast-path.patch, so simulations" \
+                 "run slower; BMV2_REBUILD=1 installs one with it."
+        fi
     fi
 }
 
@@ -246,6 +252,8 @@ bmv2_prepare() {
     git apply "$P4SIM/patches/bmv2-log-level-check.patch"
     # the meters take their time from P4sim: direct meters count simulation time
     git apply "$P4SIM/patches/bmv2-meter-clock.patch"
+    # fields write their bytes without copying their value
+    git apply "$P4SIM/patches/bmv2-field-fast-path.patch"
     ./autogen.sh > /dev/null
     ./configure -q --with-thrift --disable-static --disable-dependency-tracking \
         CC="ccache gcc" CXX="ccache g++" CFLAGS="-O2 -g0" CXXFLAGS="-O2 -g0"

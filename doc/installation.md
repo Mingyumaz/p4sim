@@ -60,7 +60,7 @@ P4sim, `./ns3 build` is enough.
   ./ns3 build
   ```
 
-- BMv2 gets two patches:
+- BMv2 gets three patches:
   - [patches/bmv2-log-level-check.patch](../patches/bmv2-log-level-check.patch):
     its log macros check the log level before they build their message. While the
     BMv2 log is off (`BmLogLevel`, the default), simulations run 1.4 to 1.7 times
@@ -70,10 +70,13 @@ P4sim, `./ns3 build` is enough.
     meters take their time from P4sim, so that direct meters (`direct_meter`)
     count simulation time, as the other meters do
     ([switch.md](switch.md#time-and-random-numbers-in-the-p4-program)).
+  - [patches/bmv2-field-fast-path.patch](../patches/bmv2-field-fast-path.patch):
+    its fields write their value into their bytes without copying it, so that
+    simulations run 1.2 to 1.3 times as fast; the results do not change.
 
-  Both change code that is compiled into BMv2's libraries, so they need a BMv2
-  built with them. A BMv2 that an earlier `install.sh` built is rebuilt with them
-  when `install.sh` (or `install.sh bmv2`) runs again; then `./ns3 build`.
+  All three change code that is compiled into BMv2's libraries, so they need a
+  BMv2 built with them. A BMv2 that an earlier `install.sh` built is rebuilt with
+  them when `install.sh` (or `install.sh bmv2`) runs again; then `./ns3 build`.
 - If a BMv2 is installed in `/usr/local` already, for example by p4lang/tutorials,
   `install.sh` uses it; `BMV2_REBUILD=1` replaces it by BMv2 1.15.8 with the
   patches. P4sim works with an unpatched BMv2: it runs slower, and its direct
@@ -139,7 +142,8 @@ simple_switch --version
 
 This BMv2 is built without P4sim's patches
 ([patches/bmv2-log-level-check.patch](../patches/bmv2-log-level-check.patch),
-[patches/bmv2-meter-clock.patch](../patches/bmv2-meter-clock.patch)) and
+[patches/bmv2-meter-clock.patch](../patches/bmv2-meter-clock.patch),
+[patches/bmv2-field-fast-path.patch](../patches/bmv2-field-fast-path.patch)) and
 without optimisation (`-O0`): P4sim works with it, but runs slower
 ([performance.md](performance.md#build-options)), and its direct meters count
 wall-clock time. To rebuild it with the patches and optimisation, once P4sim is
@@ -150,6 +154,7 @@ cloned (step 3), use the options of the tutorials' script
 cd ~/src/behavioral-model
 git apply ~/workdir/ns3.39/contrib/p4sim/patches/bmv2-log-level-check.patch
 git apply ~/workdir/ns3.39/contrib/p4sim/patches/bmv2-meter-clock.patch
+git apply ~/workdir/ns3.39/contrib/p4sim/patches/bmv2-field-fast-path.patch
 ./configure --with-pi --with-thrift --with-python_prefix=$HOME/src/p4dev-python-venv
 make
 sudo make install-strip
