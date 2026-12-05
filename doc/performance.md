@@ -353,7 +353,7 @@ the default profile, 48,000 and 21,000 in the optimized one (218,000 packets/s).
 
 | Option | Effect on P4sim |
 |---|---|
-| ns-3 `--build-profile=optimized` | `NS_LOG` and `NS_ASSERT` compiled out: `LogComponentEnable()` and `NS_LOG=...` print nothing, and failed asserts go unnoticed. `-march=native`: the build runs only on CPUs like the one it was built on, so not for an image that others pull; `--build-profile=release` is the same without `-march=native`. 0 warnings in P4sim's code. |
+| ns-3 `--build-profile=optimized` | `NS_LOG` and `NS_ASSERT` compiled out: `LogComponentEnable()` and `NS_LOG=...` print nothing, and failed asserts go unnoticed. `-march=native`: the build runs only on CPUs like the one it was built on, so not for an image that others pull; `--build-profile=release` is the same without `-march=native`. 0 warnings in P4sim's code. `NS3_PROFILE` sets the profile for `install.sh` and the image. |
 | BMv2 `--disable-logging-macros` | `BmLogLevel` `debug` and `trace` log nothing: the per-packet trace of the pipeline, the way to debug a P4 program ([examples.md](examples.md)), is gone. `info` and above still work. |
 | BMv2 `--disable-elogger` | The `tofino-like` target profile stops with an error: its latency model needs BMv2's pipeline events. |
 | BMv2 `-O3` | Nothing, and no gain. |
@@ -369,7 +369,7 @@ Ranked by gain for the cost.
 
 | # | What | Gain (measured) | Cost |
 |--:|---|---|---|
-| 1 | For long or large runs, configure ns-3 with `--build-profile=optimized` (or `release`) | one switch 1.7 times as fast, fat trees 1.1 to 1.2 times | one configure; no `NS_LOG` output |
+| 1 | For long or large runs, build ns-3 with the `release` profile: `NS3_PROFILE=release` for `install.sh`, `--build-arg NS3_PROFILE=release` for the image, or `./ns3 configure --build-profile=release` (`optimized` adds `-march=native`) | with the BMv2 log patch (December 2026): ns-3.39 one switch 1.45 times as fast, fat trees 1.14 to 1.29 times; ns-3.49 1.68 times and 1.28 to 1.46 times, as fast as ns-3.39 then | one configure and build; no `NS_LOG` output, so the examples print less; the results are the same |
 | 2 | Make BMv2's log macros check the level before they build their message. Done where `install.sh` and the `Dockerfile` build BMv2 (`patches/bmv2-log-level-check.patch`); upstream proposal pending | the effect of `--disable-logging-macros` without losing `BmLogLevel`: in the default build 23 to 40 % of the instructions, 1.4 to 1.7 times the speed | a BMv2 rebuild for a BMv2 installed otherwise |
 | 3 | Done: flow tables load in the process (`FlowTableLoader` `Auto`, the default) instead of one Python CLI per switch | init of k=16 from 228 s to 3.9 s, k=8 from 12 s to 0.4 s; 3 file descriptors per switch instead of 8 | – |
 | 4 | Done: the soft limit of open files rises to the hard limit when the first switch starts | more than about 330 switches (120 with the runtime CLI) without `ulimit -n`; k=20 runs | – |

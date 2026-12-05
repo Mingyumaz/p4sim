@@ -31,6 +31,11 @@
 #   NS3_MODULES   ns-3 modules to build (default "p4sim;nix-vector-routing",
 #                 plus the modules they depend on). An ns-3 tree that is
 #                 configured already keeps its modules unless this is set.
+#   NS3_PROFILE   ns-3's build profile (default "default"). "release" builds
+#                 with -O3 and without NS_LOG and NS_ASSERT, and runs faster
+#                 (doc/performance.md); "optimized" adds -march=native. An ns-3
+#                 tree that is configured already keeps its profile unless this
+#                 is set.
 #   BMV2_REBUILD  1: build and install BMv2 even if one is installed
 #   LOGDIR        log files (default ~/.cache/p4sim-install)
 
@@ -82,6 +87,11 @@ else
     fi
 fi
 NS3_MODULES=${NS3_MODULES:-p4sim;nix-vector-routing}
+# The build profile: NS3_PROFILE, else the profile of a configured tree
+if [ -z "${NS3_PROFILE:-}" ] && [ -f "$NS3_CACHE" ]; then
+    NS3_PROFILE=$(sed -n 's/^build_profile:INTERNAL=//p' "$NS3_CACHE")
+fi
+NS3_PROFILE=${NS3_PROFILE:-default}
 
 # WSL appends the Windows PATH (/mnt/c/...). ./ns3 configure stores PATH and
 # test.py adds it to LD_LIBRARY_PATH, which makes every start of a runtime CLI
@@ -299,12 +309,12 @@ ns3_configure() {
     local gen="-G Ninja" cache=$NS3/cmake-cache/CMakeCache.txt mods=""
     if [ -f "$cache" ] && ! grep -q '^CMAKE_GENERATOR:INTERNAL=Ninja$' "$cache"; then gen=""; fi
     if [ "$NS3_SET_MODULES" = 1 ]; then
-        step "ns3: configure (modules $NS3_MODULES, tests and examples of P4sim)"
+        step "ns3: configure (profile $NS3_PROFILE, modules $NS3_MODULES, tests and examples of P4sim)"
         mods="--enable-modules='$NS3_MODULES' --filter-module-examples-and-tests=p4sim"
     else
-        step "ns3: configure (keeps the modules of this tree; NS3_MODULES=... sets them)"
+        step "ns3: configure (profile $NS3_PROFILE; keeps the modules of this tree; NS3_MODULES=... sets them)"
     fi
-    run_logged ns3-configure bash -c "cd '$NS3' && ./ns3 configure $gen --enable-tests --enable-examples $mods"
+    run_logged ns3-configure bash -c "cd '$NS3' && ./ns3 configure $gen --build-profile='$NS3_PROFILE' --enable-tests --enable-examples $mods"
     grep -E 'Modules configured to be built' -A4 "$LOGDIR/ns3-configure.log" | grep -vE '^\s*$' || true
 }
 
