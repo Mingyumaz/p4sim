@@ -137,8 +137,6 @@ line (bridge ports only, the old timing model) and gets no more changes.
 - **Smaller gaps, to do when a test or user needs them:**
   - a configurable drop port (all switches of a simulation would share it);
   - a mirroring session with both a port and a multicast group;
-  - the other PRE commands of `simple_switch_CLI` in the STF harness
-    (`mc_node_update`, `mc_node_dissociate`, `mc_mgrp_destroy`, ...).
 
 ## Performance
 

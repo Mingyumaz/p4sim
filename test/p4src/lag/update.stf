@@ -1,0 +1,33 @@
+# Changing and removing multicast groups and nodes (mc_mgrp_destroy,
+# mc_node_dissociate, mc_node_destroy, mc_node_update) with the program of
+# lag.stf: the ingress multicasts every frame to group 1 and takes lag_hash from
+# the low 16 bits of the source MAC. The commands of simple_switch_CLI all run
+# before the first frame, so the frames see the last state: group 1 with node 3
+# only, which sends one copy into LAG 3 (ports 0 and 1); port 2 gets nothing.
+
+mc_mgrp_create 1
+mc_node_create 0 2              # node 0: port 2
+mc_node_associate 1 0
+mc_mgrp_destroy 1               # group 1 goes; node 0 is in no group now
+mc_mgrp_create 1                # a new group 1
+mc_node_create 0 0              # node 1: port 0
+mc_node_create 0 1              # node 2: port 1
+mc_node_create 0 2              # node 3: port 2
+mc_node_associate 1 1
+mc_node_associate 1 2
+mc_node_associate 1 3
+mc_node_dissociate 1 1          # node 1 leaves group 1
+mc_node_destroy 2               # node 2 goes, also from group 1
+mc_set_lag_membership 3 0 1     # LAG 3: ports 0 and 1
+mc_node_update 3 | 3            # node 3: LAG 3 instead of port 2
+
+#        dst          src          type
+packet 2 000000000001 000000000000 9000  00000001   # lag_hash 0: the first member, port 0
+packet 2 000000000001 000000000001 9000  00000002   # lag_hash 1: the second member, port 1
+packet 2 000000000001 000000000002 9000  00000003   # port 0
+packet 2 000000000001 000000000103 9000  00000004   # lag_hash 0x103: port 1
+
+expect 0 000000000001 000000000000 9000  00000001
+expect 0 000000000001 000000000002 9000  00000003
+expect 1 000000000001 000000000001 9000  00000002
+expect 1 000000000001 000000000103 9000  00000004

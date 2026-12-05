@@ -1,0 +1,41 @@
+# An action selector (groups of selector_v1model.p4): the entries of by_type
+# point to groups (or to a member), and the selector picks a member of the
+# group from the source MAC (hash "identity"): member (source MAC % number of
+# members), in the order of the member handles. The commands of
+# simple_switch_CLI all run before the first frame; by_dst has no entries.
+
+act_prof_create_member groups forward 0               # member 0
+act_prof_create_member groups forward 1               # member 1
+act_prof_create_member groups forward 2               # member 2
+act_prof_create_member groups forward_tag 1 0x88b5    # member 3
+act_prof_create_group groups                          # group 0: members 1 and 2
+act_prof_create_group groups                          # group 1: members 0 and 3
+act_prof_create_group groups                          # group 2, deleted below
+act_prof_add_member_to_group groups 0 0
+act_prof_add_member_to_group groups 1 0
+act_prof_add_member_to_group groups 2 0
+act_prof_remove_member_from_group groups 0 0
+act_prof_add_member_to_group groups 3 1
+act_prof_add_member_to_group groups 0 1
+act_prof_add_member_to_group groups 2 2
+act_prof_delete_group groups 2
+table_indirect_add_with_group by_type 0x0800 => 0     # IPv4: group 0
+table_indirect_add by_type 0x0806 => 2                # ARP: member 2
+table_indirect_set_default_with_group by_type 1       # any other type: group 1
+
+#        dst          src          type
+packet 0 000000000001 000000000000 0800  00000001   # group 0, 0 % 2: member 1, port 1
+packet 0 000000000001 000000000001 0800  00000002   # 1 % 2: member 2, port 2
+packet 0 000000000001 000000000002 0800  00000003   # member 1
+packet 0 000000000001 000000000105 0800  00000004   # 0x105 % 2: member 2
+packet 0 000000000001 000000000000 0806  00000005   # member 2: port 2
+packet 0 000000000001 000000000000 9000  00000006   # group 1, 0 % 2: member 0, port 0
+packet 0 000000000001 000000000001 9000  00000007   # member 3: port 1, type 88b5
+
+expect 1 000000000001 000000000000 0800  00000001
+expect 2 000000000001 000000000001 0800  00000002
+expect 1 000000000001 000000000002 0800  00000003
+expect 2 000000000001 000000000105 0800  00000004
+expect 2 000000000001 000000000000 0806  00000005
+expect 0 000000000001 000000000000 9000  00000006
+expect 1 000000000001 000000000001 88b5  00000007
