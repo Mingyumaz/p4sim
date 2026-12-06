@@ -116,6 +116,32 @@ class P4SwitchCore : public bm::Switch
     static std::mt19937_64& LoadingRandomEngine();
 
     /**
+     * @brief Set the drop port (the DropPort attribute of P4SwitchNetDevice),
+     *        before InitializeSwitchFromP4Json()
+     * @param port the port, SSWITCH_DROP_PORT (511) by default
+     *
+     * As with simple_switch's --drop-port, mark_to_drop() and drop() of v1model
+     * set egress_spec to it, and v1model and the pipeline core drop a packet
+     * whose egress_spec is the drop port at the end of the ingress or the
+     * egress. InitializeSwitchFromP4Json() ends the simulation if the program's
+     * standard_metadata.egress_spec cannot hold it.
+     */
+    void SetDropPort(uint32_t port);
+
+    /**
+     * @brief Get the drop port
+     * @return the port set by SetDropPort()
+     */
+    uint32_t GetDropPort() const;
+
+    /**
+     * @brief The drop port of the switch that is loading a P4 program (see
+     *        LoadingRandomEngine()); mark_to_drop() and drop() take it from here
+     * @return the drop port of that switch; outside a load, SSWITCH_DROP_PORT
+     */
+    static uint32_t LoadingDropPort();
+
+    /**
      * @brief Whether direct meters count simulation time
      *
      * execute_meter() of v1model and the Meter extern of PSA and PNA always
@@ -1154,6 +1180,10 @@ class P4SwitchCore : public bm::Switch
     /// Warn if the program has a direct meter and BMv2's meters count wall-clock
     /// time (see DirectMetersCountSimulationTime())
     void CheckDirectMeters();
+
+    /// End the simulation if the program's standard_metadata.egress_spec cannot
+    /// hold the drop port (see SetDropPort())
+    void CheckDropPort();
 
     /// When a frame arrived
     struct Arrival

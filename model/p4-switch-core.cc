@@ -936,6 +936,7 @@ P4SwitchCore::TrySwap()
         ResolveSchedulerFields(); // the new program may name them differently
     }
     CheckDirectMeters();
+    CheckDropPort();
     ProgramSwapped();
     NS_LOG_INFO("Switch " << m_p4SwitchId << " swapped its P4 program; " << m_heldFrames.size()
                           << " held frames enter the pipeline");
@@ -1115,6 +1116,49 @@ P4SwitchCore::CheckDirectMeters()
                      " counts wall-clock time, so its colours depend on how fast the "
                      "simulation runs: this BMv2 lacks patches/bmv2-meter-clock.patch "
                      "(install.sh with BMV2_REBUILD=1 installs a BMv2 with it)");
+        }
+    }
+}
+
+void
+P4SwitchCore::CheckDropPort()
+{
+    Json::Value root;
+    Json::CharReaderBuilder reader;
+    std::string errors;
+    std::istringstream config(get_config());
+    if (!Json::parseFromStream(reader, config, &root, &errors))
+    {
+        return; // BMv2 has loaded this JSON, so this does not happen
+    }
+    // The type of the standard_metadata header (v1model programs; PSA and PNA
+    // have none), then the width of its egress_spec
+    std::string type;
+    for (const Json::Value& header : root["headers"])
+    {
+        if (header["name"].asString() == "standard_metadata")
+        {
+            type = header["header_type"].asString();
+        }
+    }
+    for (const Json::Value& headerType : root["header_types"])
+    {
+        if (type.empty() || headerType["name"].asString() != type)
+        {
+            continue;
+        }
+        for (const Json::Value& field : headerType["fields"])
+        {
+            if (field[0].asString() != "egress_spec" || !field[1].isInt())
+            {
+                continue;
+            }
+            const int bits = field[1].asInt();
+            NS_ABORT_MSG_IF(bits < 32 && m_dropPort >= (uint64_t{1} << bits),
+                            "Switch " << m_p4SwitchId << ": the drop port " << m_dropPort
+                                      << " (DropPort) does not fit the program's "
+                                         "standard_metadata.egress_spec of "
+                                      << bits << " bits");
         }
     }
 }
@@ -1629,6 +1673,7 @@ P4SwitchCore::InitializeSwitchFromP4Json(const std::string& jsonPath)
                         "Switch " << m_p4SwitchId << ": " << error);
     }
     CheckDirectMeters();
+    CheckDropPort();
     NS_LOG_INFO("P4 json applied successfully.");
 }
 
@@ -1693,6 +1738,24 @@ P4SwitchCore::LoadingRandomEngine()
     }
     static std::mt19937_64 engine;
     return engine;
+}
+
+void
+P4SwitchCore::SetDropPort(uint32_t port)
+{
+    m_dropPort = port;
+}
+
+uint32_t
+P4SwitchCore::GetDropPort() const
+{
+    return m_dropPort;
+}
+
+uint32_t
+P4SwitchCore::LoadingDropPort()
+{
+    return g_loadingSwitch ? g_loadingSwitch->m_dropPort : SSWITCH_DROP_PORT;
 }
 
 void

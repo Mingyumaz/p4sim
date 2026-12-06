@@ -96,6 +96,17 @@ P4SwitchNetDevice::GetTypeId()
                           MakeUintegerAccessor(&P4SwitchNetDevice::m_switchArch),
                           MakeUintegerChecker<uint32_t>())
 
+            .AddAttribute("DropPort",
+                          "The drop port on v1model and the pipeline core, as simple_switch's "
+                          "--drop-port: mark_to_drop() sets egress_spec to it, and a packet "
+                          "whose egress_spec is the drop port at the end of the ingress or the "
+                          "egress is dropped (multicast copies and clones for a port with its "
+                          "number still leave). It must fit the program's egress_spec (9 "
+                          "bits). PSA and PNA have no drop port: they take only the default.",
+                          UintegerValue(SSWITCH_DROP_PORT),
+                          MakeUintegerAccessor(&P4SwitchNetDevice::m_dropPort),
+                          MakeUintegerChecker<uint32_t>())
+
             .AddAttribute("ChannelType",
                           "No effect: the ports are set by Attach() and AddBridgePort().",
                           UintegerValue(P4CHANNELCSMA),
@@ -484,6 +495,13 @@ P4SwitchNetDevice::DoInitialize()
                                           << "target profile " << m_targetProfile->name
                                           << " has none (queue_capacity 0)");
     }
+
+    // PSA drops a packet with the drop field of its output metadata, PNA with
+    // drop_packet(): neither has a drop port to choose
+    NS_ABORT_MSG_IF(m_dropPort != SSWITCH_DROP_PORT && m_switchArch != P4SWITCH_ARCH_V1MODEL &&
+                        m_switchArch != P4SWITCH_ARCH_PIPELINE,
+                    "DropPort works with v1model switches and the pipeline core only; PSA and "
+                    "PNA have no drop port");
 
     switch (m_switchArch)
     {
@@ -909,12 +927,14 @@ P4SwitchNetDevice::SendNs3Packet(Ptr<Packet> packetOut,
         return false;
     }
 
-    // A frame for the drop port is dropped without a warning. The pipeline
-    // core, for example, passes the egress_spec of the ingress, which
-    // mark_to_drop() sets to the drop port.
-    if (outPort == SSWITCH_DROP_PORT)
+    // A frame for the drop port (a multicast group or a mirroring session can
+    // name it) is dropped without a warning, if no port has its number. If a
+    // port has it (DropPort), the frame leaves on that port, as in
+    // simple_switch, which drops a packet only by its egress_spec.
+    if (outPort == static_cast<int>(m_dropPort) &&
+        static_cast<size_t>(outPort) >= m_portChannels.size())
     {
-        NS_LOG_DEBUG("Drop port (511) — packet discarded");
+        NS_LOG_DEBUG("Drop port (" << m_dropPort << ") — packet discarded");
         m_macTxDropTrace(packetOut);
         return false;
     }
@@ -1352,6 +1372,7 @@ P4SwitchNetDevice::ConfigureCore(P4SwitchCore& core) const
     core.SetPipelineDelay(m_pipelineDelay);
     core.SetTransferBufferSize(m_transferBufferSize);
     core.SetTargetProfile(m_targetProfile);
+    core.SetDropPort(m_dropPort);
 }
 
 int

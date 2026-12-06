@@ -277,7 +277,9 @@ P4CorePipeline::RunEgress(uint32_t port, std::unique_ptr<bm::Packet>&& packet)
 
     packet->set_egress_port(port);
     p.egressPort.In(phv).set(port);
-    p.egressSpec.In(phv).set(0);
+    // As in simple_switch: not the drop port, so that the packet is dropped
+    // only if the egress sets it (the default 511 + 1 is 0 in a 9-bit field)
+    p.egressSpec.In(phv).set(m_dropPort + 1);
     p.packetLength.In(phv).set(packet->get_register(RegisterAccess::PACKET_LENGTH_REG_IDX));
 
     p.egress->apply(packet.get());

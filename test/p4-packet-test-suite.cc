@@ -153,6 +153,18 @@ class StfTestCase : public TestCase
         return this;
     }
 
+    /**
+     * Sets an attribute of the switch before it is initialized
+     * \param name the attribute
+     * \param value its value
+     * \return this case
+     */
+    StfTestCase* WithAttribute(const std::string& name, const std::string& value)
+    {
+        m_attributes.emplace_back(name, value);
+        return this;
+    }
+
   private:
     void DoRun() override;
 
@@ -184,6 +196,8 @@ class StfTestCase : public TestCase
     std::string m_jsonArch; ///< the JSON is <program>_<jsonArch>.json
     uint32_t m_arch;
     std::string m_stf;
+    /// (name, value) of the attributes set on the switch before it is initialized
+    std::vector<std::pair<std::string, std::string>> m_attributes;
     Setup m_setup;                                      ///< after the CLI commands, or null
     std::vector<P4FlowTableLoader::Line> m_cliCommands; ///< in file order
     std::vector<StfFrame> m_packets;
@@ -355,6 +369,10 @@ StfTestCase::DoRun()
         StringValue(CreateDataDirFilename(dir + m_program + "_" + m_jsonArch + ".json")));
     sw->SetAttribute("FlowTablePath", StringValue(""));
     sw->SetAttribute("BmLogLevel", StringValue("off"));
+    for (const auto& [name, value] : m_attributes)
+    {
+        sw->SetAttribute(name, StringValue(value));
+    }
     switchNode->AddDevice(sw);
     for (uint32_t i = 0; i < N_PORTS; i++)
     {
@@ -959,7 +977,8 @@ class DirectMeterWarningTestCase : public TestCase
 
 /// Every architecture runs the same program, p4src/forward, with the same .stf
 /// files (the pipeline core runs forward_v1model); p4src/drop checks mark_to_drop()
-/// in the ingress and in the egress on v1model and the pipeline core; p4src/priority checks the
+/// in the ingress and in the egress on v1model and the pipeline core, also with another drop
+/// port (DropPort; clone_drop_port.stf: clones still leave on it); p4src/priority checks the
 /// priority queues of v1model, p4src/resubmit and p4src/recirculate its resubmit and recirculation,
 /// p4src/clone its clones (also to a multicast group, and to a group and a port at once),
 /// p4src/primitives digest(), hash() with max 0, random() with lo > hi and the clock of meters,
@@ -974,6 +993,28 @@ std::string
 AddPortAndGroupSession(P4SwitchNetDevice& sw)
 {
     return sw.AddMirroringSession(5, 2, 1) ? "" : "AddMirroringSession(5, 2, 1) failed";
+}
+
+/// For drop_port.stf: another switch of the same architecture and program, with
+/// the default drop port, loads the program after the switch of the case. Each
+/// switch has its own drop port, so this changes nothing for the case.
+std::string
+AddSwitchWithDefaultDropPort(P4SwitchNetDevice& sw)
+{
+    UintegerValue arch;
+    StringValue json;
+    sw.GetAttribute("P4SwitchArch", arch);
+    sw.GetAttribute("JsonPath", json);
+    Ptr<Node> node = CreateObject<Node>();
+    Ptr<P4SwitchNetDevice> other = CreateObject<P4SwitchNetDevice>();
+    other->SetAttribute("P4SwitchArch", arch);
+    other->SetAttribute("JsonPath", json);
+    other->SetAttribute("BmLogLevel", StringValue("off"));
+    node->AddDevice(other);
+    other->Initialize();
+    return other->GetCore() && other->GetCore()->GetDropPort() == SSWITCH_DROP_PORT
+               ? ""
+               : "the other switch should have the default drop port";
 }
 
 static class P4PacketTestSuite : public TestSuite
@@ -1005,6 +1046,21 @@ static class P4PacketTestSuite : public TestSuite
                                     "mark_to_drop.stf",
                                     "v1model"),
                     P4SIM_TEST_QUICK);
+        // DropPort 0 (as simple_switch --drop-port 0); a port with its number
+        // still sends clones
+        for (const auto& [name, arch] : std::vector<std::pair<std::string, uint32_t>>{
+                 {"v1model", P4SWITCH_ARCH_V1MODEL},
+                 {"pipeline", P4SWITCH_ARCH_PIPELINE},
+             })
+        {
+            AddTestCase((new StfTestCase("drop", name, arch, "drop_port.stf", "v1model"))
+                            ->WithAttribute("DropPort", "0")
+                            ->WithSetup(AddSwitchWithDefaultDropPort),
+                        P4SIM_TEST_QUICK);
+            AddTestCase((new StfTestCase("clone", name, arch, "clone_drop_port.stf", "v1model"))
+                            ->WithAttribute("DropPort", "0"),
+                        P4SIM_TEST_QUICK);
+        }
         AddTestCase(new StfTestCase("priority", "v1model", P4SWITCH_ARCH_V1MODEL, "priority.stf"),
                     P4SIM_TEST_QUICK);
         AddTestCase(new StfTestCase("resubmit", "v1model", P4SWITCH_ARCH_V1MODEL, "resubmit.stf"),
