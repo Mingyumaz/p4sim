@@ -1,0 +1,24 @@
+# A mirroring session whose clones go to a multicast group and to a port on
+# PSA. No command of psa_switch_CLI makes it: the test adds it with
+# P4SwitchNetDevice::AddMirroringSession(5, 2, 1) after these commands. As in
+# BMv2's psa_switch, the packet replication engine makes one copy per port of
+# group 1, whose only node (rid 7) has port 0, and then the clone itself leaves on
+# port 2. The low 4 bits of the EtherType select the operation, and the egress
+# marks the frames (see clone_psa.p4 and clone_psa.stf): bits 15:8 of the
+# destination MAC hold the packet path (1 = normal unicast, 3 = ingress clone,
+# 4 = egress clone).
+
+mc_mgrp_create 1
+mc_node_create 7 0
+mc_node_associate 1 0
+
+packet 0 000000000001 000000000000 9001  00000002   # B, clone at the ingress
+packet 0 000000000001 000000000000 9002  00000003   # C, clone at the egress
+
+#        dst          src          type
+expect 1 000000ee0101 0000000000ab 9001  00000002   # the original frames
+expect 1 000000ee0101 0000000000ab 9002  00000003
+expect 0 000000000301 000000000000 9001  00000002   # B's clone through group 1: ingress clone, as received
+expect 0 000000ee0401 0000000000ab 9002  00000003   # C's clone: egress clone, as sent
+expect 2 000000000301 000000000000 9001  00000002   # the same clones on port 2
+expect 2 000000ee0401 0000000000ab 9002  00000003

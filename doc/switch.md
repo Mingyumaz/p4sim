@@ -92,6 +92,12 @@ v1model, PSA and the pipeline core, besides the table commands, it can use
 at any failed mirroring command, and skips the rest of the file. P4sim prints the
 commands that fail, with the file and the line; a flow-table file that cannot be
 opened ends the simulation. Empty lines and lines that start with `#` are skipped.
+The device adds mirroring sessions during the simulation too:
+`AddMirroringSession(session, port)`, `AddMulticastMirroringSession(session,
+group)`, and `AddMirroringSession(session, port, group)`, whose clones go to the
+multicast group and to the port, as BMv2's Thrift API allows (no CLI command
+makes such a session). As in BMv2, the clone on the port keeps the `egress_rid`
+(PSA: the instance) of the group's last copy.
 
 With `FlowTableLoader` `Auto` (the default), P4sim runs these commands in the
 process (`P4FlowTableLoader`), as the CLI would: the same names (also unique

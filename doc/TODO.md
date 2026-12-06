@@ -136,7 +136,6 @@ line (bridge ports only, the old timing model) and gets no more changes.
     T2 and DPTP's Q) has no value; no control-plane delay for Tofino.
 - **Smaller gaps, to do when a test or user needs them:**
   - a configurable drop port (all switches of a simulation would share it);
-  - a mirroring session with both a port and a multicast group;
 
 ## Performance
 

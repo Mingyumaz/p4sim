@@ -1428,6 +1428,24 @@ P4SwitchNetDevice::AddMulticastMirroringSession(uint32_t sessionId, uint32_t mgi
     return core->AddMirroringSession(static_cast<int>(sessionId), config);
 }
 
+bool
+P4SwitchNetDevice::AddMirroringSession(uint32_t sessionId, uint32_t egressPort, uint32_t mgid)
+{
+    P4SwitchCore* core = GetCore();
+    if (!core)
+    {
+        NS_LOG_WARN("Cannot add mirroring session " << sessionId
+                                                    << ": the P4 core is not created yet");
+        return false;
+    }
+    P4SwitchCore::MirroringSessionConfig config{};
+    config.egress_port = egressPort;
+    config.egress_port_valid = true;
+    config.mgid = mgid;
+    config.mgid_valid = true;
+    return core->AddMirroringSession(static_cast<int>(sessionId), config);
+}
+
 void
 P4SwitchNetDevice::EmitSwitchEvent(uint32_t id, const std::string& msg)
 {
