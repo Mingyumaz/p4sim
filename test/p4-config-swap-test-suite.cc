@@ -10,10 +10,10 @@
  * frames in the switch leave with the old program, and the frames that arrive
  * meanwhile wait for the swap and then use the new program. The program swap
  * has one header more than egress_ports, so the PHV changes with the swap and
- * the core must find its fields again. PNA and the pipeline core hold no PHV
- * while frames wait for a port (PNA's output queues hold frames that have left
- * the pipeline; the pipeline core has no queue), so a swap there takes effect
- * at once: they are tested with an idle switch.
+ * the core must find its fields again. PNA's output queues hold frames that
+ * have left the pipeline and hold no PHV; the swap waits for them too, as for
+ * the frames in a transfer buffer. The pipeline core has no queue: it is tested
+ * with an idle switch.
  */
 
 #include "ns3/core-module.h"
@@ -327,6 +327,8 @@ static class P4ConfigSwapTestSuite : public TestSuite
         AddTestCase(new ConfigSwapTestCase("v1model", P4SWITCH_ARCH_V1MODEL, true, SwapBy::CLI),
                     P4SIM_TEST_QUICK);
         AddTestCase(new ConfigSwapTestCase("pna", P4NIC_ARCH_PNA, false, SwapBy::CORE),
+                    P4SIM_TEST_QUICK);
+        AddTestCase(new ConfigSwapTestCase("pna", P4NIC_ARCH_PNA, true, SwapBy::CORE),
                     P4SIM_TEST_QUICK);
         AddTestCase(new ConfigSwapTestCase("pipeline", P4SWITCH_ARCH_PIPELINE, false, SwapBy::CORE),
                     P4SIM_TEST_QUICK);

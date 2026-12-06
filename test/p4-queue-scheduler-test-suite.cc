@@ -12,7 +12,9 @@
  * to the receiver at 100 Mbps, so the frames queue up.
  * - Strict priority is the default, also by its name, and counts its drops.
  * - PSA: as in psa_switch with priority queues, a packet of priority 0 goes to
- *   the last queue, which set_queue_depth names.
+ *   the last queue, which set_queue_depth names. With ClassOfServiceQueues
+ *   (program p4src/priority/priority_psa), the class of service chooses the
+ *   queue, the highest class first; without it, one queue per port.
  * - PifoQueues alone: order by rank, of equal ranks by arrival, drop policies.
  * - P4PifoScheduler (program p4src/pifo, which takes the rank from the
  *   EtherType, or gives every frame the same rank, or 7 - priority): the frames
@@ -144,6 +146,7 @@ struct Options
     uint32_t queueSize{128};                       ///< QueueBufferSize
     uint32_t transferBuffer{0};                    ///< TransferBufferSize
     bool enableSwap{false};                        ///< EnableSwap
+    bool classOfService{false};                    ///< ClassOfServiceQueues (PSA)
     uint8_t rankMode{0};                           ///< program pifo: register MyIngress.rank_mode
 };
 
@@ -171,6 +174,7 @@ BuildNetwork(const Options& o, std::vector<Arrival>* arrivals)
         net.sw->SetAttribute("QueueScheduler", StringValue(o.scheduler));
     }
     net.sw->SetAttribute("EnableSwap", BooleanValue(o.enableSwap));
+    net.sw->SetAttribute("ClassOfServiceQueues", BooleanValue(o.classOfService));
     if (o.transferBuffer > 0)
     {
         net.sw->SetAttribute("TransferBufferSize", UintegerValue(o.transferBuffer));
@@ -965,6 +969,69 @@ class PsaQueuesTestCase : public TestCase
         NS_TEST_EXPECT_MSG_EQ(scheduler->GetDrops(), 7, "The drops");
         Simulator::Destroy();
     }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * ClassOfServiceQueues (program priority/priority_psa, which takes the class of
+ * service from the low byte of the EtherType; its egress writes the class that it
+ * gets into the source address). A burst of 11 frames: frame 0 goes on the wire
+ * at once, the others wait. With the attribute, class c goes to queue c, so they
+ * leave by class, the highest first, of equal classes in their order, and class
+ * 8, which has no queue, is dropped. Without it (the default, as psa_switch) all
+ * share one queue and leave in their order. Either way the egress gets the class.
+ */
+class PsaClassOfServiceTestCase : public TestCase
+{
+  public:
+    /// \param enable ClassOfServiceQueues
+    explicit PsaClassOfServiceTestCase(bool enable)
+        : TestCase(enable ? "PSA: with ClassOfServiceQueues, the class of service chooses the "
+                            "queue"
+                          : "PSA: without ClassOfServiceQueues (default), one queue per port"),
+          m_enable(enable)
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        std::vector<Arrival> arrivals;
+        Options o;
+        o.arch = P4SWITCH_ARCH_PSA;
+        o.program = "priority/priority_psa.json";
+        o.classOfService = m_enable;
+        Network net = BuildNetwork(o, &arrivals);
+        const std::vector<uint32_t> classes = {0, 3, 1, 7, 2, 7, 0, 5, 8, 6, 3};
+        for (uint32_t k = 0; k < classes.size(); k++)
+        {
+            Simulator::Schedule(MicroSeconds(1),
+                                &SendFrame,
+                                net.sender,
+                                net.receiver->GetAddress(),
+                                200 + k,
+                                static_cast<uint16_t>(0x9000 | classes[k]));
+        }
+        Simulator::Stop(MilliSeconds(5));
+        Simulator::Run();
+
+        std::vector<uint32_t> want = {0, 3, 5, 9, 7, 1, 10, 4, 2, 6};
+        if (!m_enable)
+        {
+            want = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+        }
+        NS_TEST_EXPECT_MSG_EQ(Str(FrameNumbers(arrivals)), Str(want), "Wrong order");
+        for (const Arrival& a : arrivals)
+        {
+            const uint32_t k = a.size - 14 - 200;
+            NS_TEST_EXPECT_MSG_EQ(a.source,
+                                  classes.at(k),
+                                  "The egress did not get the class of frame " << k);
+        }
+        Simulator::Destroy();
+    }
+
+    bool m_enable; ///< ClassOfServiceQueues
 };
 
 /**
@@ -3255,6 +3322,8 @@ static class P4QueueSchedulerTestSuite : public TestSuite
         AddTestCase(new StrictPrioritySchedulerTestCase(false), P4SIM_TEST_QUICK);
         AddTestCase(new StrictPrioritySchedulerTestCase(true), P4SIM_TEST_QUICK);
         AddTestCase(new PsaQueuesTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new PsaClassOfServiceTestCase(false), P4SIM_TEST_QUICK);
+        AddTestCase(new PsaClassOfServiceTestCase(true), P4SIM_TEST_QUICK);
         AddTestCase(new PifoQueuesTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new PifoOrderTestCase(0), P4SIM_TEST_QUICK);
         AddTestCase(new PifoOrderTestCase(1), P4SIM_TEST_QUICK);

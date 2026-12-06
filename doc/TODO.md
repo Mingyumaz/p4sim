@@ -58,16 +58,15 @@ line (bridge ports only, the old timing model) and gets no more changes.
 - **PSA and PNA.**
   - PNA has no Thrift service of its own (BMv2's `pna_nic` has one, for the
     time commands of `pna_nic_CLI`); its `FlowTablePath` holds `bm_CLI` commands.
+    Not planned: the service adds only `get_time_elapsed` and
+    `get_time_since_epoch`, P4sim keeps only the errors of a flow-table file,
+    not its output, and a simulation reads its time with `Simulator::Now()`.
   - PSA and PNA give no digest records: BMv2's `psa_switch` and `pna_nic` do
-    not pass digests on either.
+    not pass digests on either, and p4c 1.2.5.19 rejects `Digest.pack()` in a
+    PSA or PNA deparser ("not supported within a deparser on this target"), so
+    no BMv2 JSON holds a PSA or PNA digest. Report this to p4c first.
   - PNA has no `recirculate()` and no `mirror_packet()`, as `pna_nic` has
     neither; a PNA program that calls one is rejected when it loads.
-  - A program swap on PNA does not wait for the frames in its output queues,
-    although `EnableSwap` promises that the switch swaps once it holds no
-    packet: PNA turns a frame into an ns-3 packet before it queues it, so the
-    frame no longer holds a PHV, which is what `HoldsPackets()` counts besides
-    the transfer buffers. These frames have passed the whole pipeline, so they
-    are not processed again either way.
   - Externs (`utils/psa_externs`): `Counter`, `Meter`, `Hash`,
     `InternetChecksum` and `Random` work in PSA and PNA programs. p4c does not
     compile the rest for BMv2: p4c 1.2.5.17 leaves a PSA `DirectCounter` out of
@@ -79,7 +78,8 @@ line (bridge ports only, the old timing model) and gets no more changes.
 - **Queue schedulers** (`QueueScheduler`, [switch.md](switch.md#queue-schedulers)):
   v1model and PSA switches. The PNA NIC keeps queues of its own, the pipeline
   core has none, and the VOQ + fabric traffic manager is a path of its own and
-  stays apart. PSA could map `class_of_service` to a queue (psa_switch does not).
+  stays apart. PSA maps `class_of_service` to a queue with `ClassOfServiceQueues`
+  (off by default, as psa_switch does not).
   - PIFO trees (`ns3::P4PifoTreeScheduler`) schedule (`p4-pifo-hpfq`) and shape
     (token buckets and backlog limits per node, `NodeRates` and `NodeLimits`,
     also per port and at run time with `SetNodeRate` and `SetNodeLimit`,

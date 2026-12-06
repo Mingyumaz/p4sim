@@ -684,6 +684,17 @@ class P4SwitchCore : public bm::Switch
      */
     virtual void ProgramSwapped();
 
+    /**
+     * @brief Whether frames that have passed the pipeline wait in queues of the
+     * target's own, where they hold no PHV (PNA's output queues). A program swap
+     * waits for them too, as for the frames in the transfer buffers; call
+     * CheckPendingSwap() when such a frame leaves. The default: none.
+     */
+    virtual bool HoldsQueuedFrames() const;
+
+    /// Print a warning on stderr, once per switch and text
+    void WarnOnce(const std::string& message);
+
     /// A field of the PHV, found by its name once per program: the index of its
     /// header in the PHV and its offset in the header. Every PHV of a program
     /// has the same headers, so these find the field in any of them without
@@ -1099,7 +1110,7 @@ class P4SwitchCore : public bm::Switch
     EventId m_pipelineEvent;                      //!< the pending ReleaseFromPipeline()
 
     /// Whether the switch holds a packet, as BMv2 counts them for a swap, or a frame
-    /// in a transfer buffer
+    /// in a transfer buffer or in another queue after the pipeline (HoldsQueuedFrames())
     bool HoldsPackets();
 
     /// Do the waiting swap if the switch holds no packet, then let in the held frames
@@ -1174,9 +1185,6 @@ class P4SwitchCore : public bm::Switch
      *         for a port without a data rate
      */
     Time GetEgressWireTime(uint32_t port, uint32_t frameBytes) const;
-
-    /// Print a warning on stderr, once per switch and text
-    void WarnOnce(const std::string& message);
 
     /// Warn if the program has a direct meter and BMv2's meters count wall-clock
     /// time (see DirectMetersCountSimulationTime())

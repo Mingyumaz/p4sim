@@ -323,6 +323,9 @@ Attributes of ``ns3::P4SwitchNetDevice``:
    * - ``EnableVoqFabric``
      - false
      - V1model: use the VOQ + fabric traffic manager instead of the output queues
+   * - ``ClassOfServiceQueues``
+     - false
+     - PSA: the ``class_of_service`` that the ingress sets chooses the output queue (class c, queue c; the highest class first; default scheduler only); false: one queue per port, as BMv2's psa_switch
    * - ``QueueScheduler``
      - ``ns3::P4StrictPriorityScheduler``
      - V1model: the output queues and the scheduler of each port, by type and attributes; ``ns3::P4PifoScheduler`` (a PIFO per port) or ``ns3::P4PifoTreeScheduler`` (a PIFO tree per port) instead of the eight strict-priority queues (``doc/switch.md``)
@@ -460,7 +463,7 @@ Troubleshooting
 Validation
 **********
 
-The module has 24 test suites with 319 test cases, from unit tests of
+The module has 24 test suites with 322 test cases, from unit tests of
 single classes to packet tests that send frames through a switch and check the
 frames that leave it (``p4-packet``, with test files in the format of p4c's
 STF).  Among them:

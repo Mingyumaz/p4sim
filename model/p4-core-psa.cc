@@ -625,6 +625,22 @@ P4CorePsa::EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet
     // stock psa_switch has.
     P4QueueMetadata meta;
     meta.priority = static_cast<uint32_t>(m_nbQueuesPerPort - 1 - priority);
+    if (m_classOfServiceQueues)
+    {
+        // The class of service that the egress gets (the ingress's, 0 for a
+        // clone) is the queue, so strict priority serves the highest class first
+        const uint64_t cos = p.egCos.In(phv).get<uint64_t>();
+        if (cos >= m_nbQueuesPerPort)
+        {
+            WarnOnce("class_of_service " + std::to_string(cos) + " has no queue (" +
+                     std::to_string(m_nbQueuesPerPort) +
+                     " per port, ClassOfServiceQueues): its packets are dropped");
+            packet.reset();
+            CheckPendingSwap(); // the switch may hold no packet now
+            return;
+        }
+        meta.priority = static_cast<uint32_t>(cos);
+    }
     meta.timestamp = GetTimeStamp();
     meta.bytes = static_cast<uint32_t>(packet->get_register(RegisterAccess::PACKET_LENGTH_REG_IDX));
     for (size_t i = 0; i < p.inputFields.size(); i++)
@@ -955,6 +971,12 @@ size_t
 P4CorePsa::GetNQueuesPerPort() const
 {
     return m_nbQueuesPerPort;
+}
+
+void
+P4CorePsa::SetClassOfServiceQueues(bool enable)
+{
+    m_classOfServiceQueues = enable;
 }
 
 size_t
