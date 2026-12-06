@@ -362,6 +362,21 @@ class P4SwitchNetDevice : public NetDevice
     bool AddMulticastMirroringSession(uint32_t sessionId, uint32_t mgid);
 
     /**
+     * \brief Add a mirroring session whose clones go to a multicast group and
+     * to a port, as BMv2's Thrift API allows (the runtime CLIs have no command
+     * for it): the packet replication engine sends one copy to each port of the
+     * group, then the clone itself leaves on the port. As in BMv2, that clone
+     * keeps the egress_rid (PSA: the instance) of the group's last copy. Call it
+     * after the device is initialized.
+     * \param sessionId the mirroring session ID, 0 to 32767
+     * \param egressPort the port that the clones of this session are sent to
+     * \param mgid the multicast group that they are sent to as well
+     * \return true if the session was added; false if the ID is out of range or
+     * the P4 core is not created yet
+     */
+    bool AddMirroringSession(uint32_t sessionId, uint32_t egressPort, uint32_t mgid);
+
+    /**
      * \brief Emit a switch event trace (called by pipeline cores).
      */
     void EmitSwitchEvent(uint32_t id, const std::string& msg);

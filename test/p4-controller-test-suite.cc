@@ -850,21 +850,25 @@ class P4PsaSwitchCliTestCase : public P4TestCase
                               1u,
                               "The frame for an unknown address should leave on port 0");
 
-        // Session 7 is added with the API of the device, so mirroring_get reads
-        // the sessions of the P4 core. The clock of the switch is the simulation
-        // clock: 1 s since the start
+        // Sessions 7 and 8 (to a port and a multicast group, which no CLI
+        // command makes) are added with the API of the device, so mirroring_get
+        // reads the sessions of the P4 core. The clock of the switch is the
+        // simulation clock: 1 s since the start
         NS_TEST_ASSERT_MSG_EQ(sw->AddMirroringSession(7, 1), true, "Cannot add session 7");
+        NS_TEST_ASSERT_MSG_EQ(sw->AddMirroringSession(8, 1, 3), true, "Cannot add session 8");
         std::string out = RunCli("psa_switch_CLI",
                                  sw->GetThriftPort(),
                                  {"mirroring_get 5",
                                   "mirroring_get 6",
                                   "mirroring_get 7",
+                                  "mirroring_get 8",
                                   "get_time_elapsed",
                                   "get_time_since_epoch"});
         const std::vector<std::string> expected = {
             "RuntimeCmd: MirroringSessionConfig(port=2, mgid=None)\n",
             "RuntimeCmd: MirroringSessionConfig(port=None, mgid=1)\n",
             "RuntimeCmd: MirroringSessionConfig(port=1, mgid=None)\n",
+            "RuntimeCmd: MirroringSessionConfig(port=1, mgid=3)\n",
             "RuntimeCmd: 1000000\nRuntimeCmd: 1000000\n", // the two times
         };
         for (const std::string& line : expected)

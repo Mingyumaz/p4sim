@@ -34,6 +34,9 @@
  *   table_add, act_prof_create_member, act_prof_create_group,
  *       act_prof_add_member_to_group, table_indirect_add,
  *       table_indirect_add_with_group, ...   tables and action profiles
+ * After these commands, a case can call the switch device for what no CLI command
+ * makes (StfTestCase::WithSetup), such as a mirroring session whose clones go to a
+ * multicast group and to a port.
  */
 
 #include "ns3/core-module.h"
@@ -48,6 +51,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <pthread.h>
 #include <sstream>
@@ -120,6 +124,9 @@ Matches(const std::string& expected, const std::string& frame)
 class StfTestCase : public TestCase
 {
   public:
+    /// Calls on the device that no CLI command makes; returns an error, empty on success
+    using Setup = std::function<std::string(P4SwitchNetDevice& sw)>;
+
     StfTestCase(const std::string& program,
                 const std::string& archName,
                 uint32_t arch,
@@ -132,6 +139,18 @@ class StfTestCase : public TestCase
           m_arch(arch),
           m_stf(stf)
     {
+    }
+
+    /**
+     * Calls \p setup on the switch after the CLI commands of the .stf file,
+     * before the first frame
+     * \param setup the calls
+     * \return this case
+     */
+    StfTestCase* WithSetup(Setup setup)
+    {
+        m_setup = std::move(setup);
+        return this;
     }
 
   private:
@@ -165,6 +184,7 @@ class StfTestCase : public TestCase
     std::string m_jsonArch; ///< the JSON is <program>_<jsonArch>.json
     uint32_t m_arch;
     std::string m_stf;
+    Setup m_setup;                                      ///< after the CLI commands, or null
     std::vector<P4FlowTableLoader::Line> m_cliCommands; ///< in file order
     std::vector<StfFrame> m_packets;
     std::vector<StfFrame> m_expects;
@@ -360,6 +380,11 @@ StfTestCase::DoRun()
     {
         error = RunCliCommands(*sw->GetCore());
         NS_TEST_ASSERT_MSG_EQ(error, "", "Runtime CLI commands failed");
+    }
+    if (m_setup)
+    {
+        error = m_setup(*sw);
+        NS_TEST_ASSERT_MSG_EQ(error, "", "The setup of the switch failed");
     }
 
     // Frames of the same time in file order: frames to the same port queue up
@@ -936,12 +961,21 @@ class DirectMeterWarningTestCase : public TestCase
 /// files (the pipeline core runs forward_v1model); p4src/drop checks mark_to_drop()
 /// in the ingress and in the egress on v1model and the pipeline core; p4src/priority checks the
 /// priority queues of v1model, p4src/resubmit and p4src/recirculate its resubmit and recirculation,
-/// p4src/clone its clones (also to a multicast group), p4src/primitives digest(), hash() with max
-/// 0, random() with lo > hi and the clock of meters, p4src/lag the LAG member that its multicast
-/// picks, and p4src/bounds register, counter and meter indices out of bounds and a frame that
-/// truncate() makes shorter than an Ethernet header. The pipeline core runs the resubmit,
-/// recirculation, clone and LAG programs too; without egress queues, its egress clones and
-/// recirculated frames leave in another order (*_pipeline.stf)
+/// p4src/clone its clones (also to a multicast group, and to a group and a port at once),
+/// p4src/primitives digest(), hash() with max 0, random() with lo > hi and the clock of meters,
+/// p4src/lag the LAG member that its multicast picks, and p4src/bounds register, counter and
+/// meter indices out of bounds and a frame that truncate() makes shorter than an Ethernet header.
+/// The pipeline core runs the resubmit, recirculation, clone and LAG programs too; without egress
+/// queues, its egress clones and recirculated frames leave in another order (*_pipeline.stf)
+
+/// The mirroring session of clone*_port_mc*.stf, which no CLI command makes: the
+/// clones of session 5 go to multicast group 1 and to port 2
+std::string
+AddPortAndGroupSession(P4SwitchNetDevice& sw)
+{
+    return sw.AddMirroringSession(5, 2, 1) ? "" : "AddMirroringSession(5, 2, 1) failed";
+}
+
 static class P4PacketTestSuite : public TestSuite
 {
   public:
@@ -1047,10 +1081,17 @@ static class P4PacketTestSuite : public TestSuite
                     P4SIM_TEST_QUICK);
         AddTestCase(new StfTestCase("clone", "v1model", P4SWITCH_ARCH_V1MODEL, "clone_mc.stf"),
                     P4SIM_TEST_QUICK);
+        AddTestCase(
+            (new StfTestCase("clone", "v1model", P4SWITCH_ARCH_V1MODEL, "clone_port_mc.stf"))
+                ->WithSetup(AddPortAndGroupSession),
+            P4SIM_TEST_QUICK);
         // PSA clones and mirroring sessions
         AddTestCase(new StfTestCase("clone", "psa", P4SWITCH_ARCH_PSA, "clone_psa.stf"),
                     P4SIM_TEST_QUICK);
         AddTestCase(new StfTestCase("clone", "psa", P4SWITCH_ARCH_PSA, "clone_psa_mc.stf"),
+                    P4SIM_TEST_QUICK);
+        AddTestCase((new StfTestCase("clone", "psa", P4SWITCH_ARCH_PSA, "clone_psa_port_mc.stf"))
+                        ->WithSetup(AddPortAndGroupSession),
                     P4SIM_TEST_QUICK);
         // The externs Counter, Meter, Hash, InternetChecksum and Random
         AddTestCase(new StfTestCase("externs", "psa", P4SWITCH_ARCH_PSA, "psa.stf"),
@@ -1113,5 +1154,12 @@ static class P4PacketTestSuite : public TestSuite
                 new StfTestCase(program, "pipeline", P4SWITCH_ARCH_PIPELINE, stf, "v1model"),
                 P4SIM_TEST_QUICK);
         }
+        AddTestCase((new StfTestCase("clone",
+                                     "pipeline",
+                                     P4SWITCH_ARCH_PIPELINE,
+                                     "clone_port_mc_pipeline.stf",
+                                     "v1model"))
+                        ->WithSetup(AddPortAndGroupSession),
+                    P4SIM_TEST_QUICK);
     }
 } g_p4PacketTestSuite;
