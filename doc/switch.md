@@ -83,6 +83,15 @@ simulation. The attributes of `P4SwitchNetDevice` set the timing:
   until the switch holds no packet, the frames in the transfer buffers included;
   frames that arrive meanwhile wait and use the new program. On PNA it does not
   wait for the frames in the output queues ([TODO.md](TODO.md)).
+- **`DropPort`** (v1model and the pipeline core, 511 by default) is the drop
+  port, as with `simple_switch --drop-port`, chosen per switch: `mark_to_drop()`
+  sets `egress_spec` to it, and a packet whose `egress_spec` is the drop port at
+  the end of the ingress or the egress is dropped. The egress starts with
+  `egress_spec` set to the drop port + 1. A port with the drop port's number can
+  still send multicast copies and clones, but no packet that the ingress sends
+  to it. The port must fit the program's `egress_spec` (9 bits), or the switch
+  ends the simulation when it loads the program; PSA and PNA, which drop with
+  metadata or `drop_packet()`, take only the default.
 
 The flow-table file (`FlowTablePath`) holds commands of `simple_switch_CLI`
 (v1model and the pipeline core), `psa_switch_CLI` (PSA) or `bm_CLI` (PNA). On

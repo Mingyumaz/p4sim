@@ -1,0 +1,19 @@
+# DropPort 0, as simple_switch --drop-port 0 (the test sets the attribute, and
+# adds a second switch with the default drop port that loads the same program
+# after this one). mark_to_drop() sets egress_spec to 0, and a packet whose
+# egress_spec is 0 at the end of the ingress or the egress is dropped
+# (drop_v1model.p4). The ingress sends the frames from port 0 to port 1, from
+# port 1 to port 2 and from port 2 to port 0, and drops the frame to
+# 00:00:00:00:00:dd; the egress drops the frame to 00:00:00:00:00:ee. The egress
+# starts with egress_spec 1 (the drop port + 1), so a frame leaves unless the
+# egress drops it.
+
+packet 0 000000000001 000000000010 88b5  00000001   # to port 1: leaves
+packet 0 0000000000dd 000000000010 88b5  00000002   # dropped by the ingress
+packet 0 0000000000ee 000000000010 88b5  00000003   # dropped by the egress
+packet 2 000000000002 000000000010 88b5  00000004   # to port 0, the drop port: dropped by the ingress
+packet 1 000000000003 000000000010 88b5  00000005   # to port 2: leaves
+expect 1 000000000001 000000000010 88b5  00000001
+expect 2 000000000003 000000000010 88b5  00000005
+# The egress ran for the three frames that the ingress let through
+register MyEgress.egress_frames 0 3

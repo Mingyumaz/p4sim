@@ -388,7 +388,9 @@ P4CoreV1model::EventDrivenEgressDequeue(uint32_t port)
     p.egressPort.In(phv).set(out_port);
 
     bm::Field& f_egress_spec = p.egressSpec.In(phv);
-    f_egress_spec.set(0);
+    // As in simple_switch: not the drop port, so that the packet is dropped
+    // only if the egress sets it (the default 511 + 1 is 0 in a 9-bit field)
+    f_egress_spec.set(m_dropPort + 1);
 
     p.packetLength.In(phv).set(bm_packet->get_register(RegisterAccess::PACKET_LENGTH_REG_IDX));
 
@@ -1235,7 +1237,9 @@ P4CoreV1model::TmTransmit(uint32_t outPort, uint8_t priority, std::unique_ptr<Tm
     p.egressPort.In(phv).set(outPort);
 
     bm::Field& f_egress_spec = p.egressSpec.In(phv);
-    f_egress_spec.set(0);
+    // As in simple_switch: not the drop port, so that the packet is dropped
+    // only if the egress sets it (the default 511 + 1 is 0 in a 9-bit field)
+    f_egress_spec.set(m_dropPort + 1);
 
     p.packetLength.In(phv).set(bm_packet->get_register(RegisterAccess::PACKET_LENGTH_REG_IDX));
 

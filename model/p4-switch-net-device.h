@@ -235,7 +235,8 @@ class P4SwitchNetDevice : public NetDevice
      * \brief Emit a post-pipeline frame on port \p outPort.
      *
      * The packet must still carry the Ethernet header produced by the
-     * P4 pipeline.  Port 511 is the conventional drop port.
+     * P4 pipeline. A frame for the drop port (DropPort, 511 by default) is
+     * dropped without a warning if no port has that number.
      * Transmission timing is computed from the channel's DataRate.
      *
      * \param [out] txTime  if non-null, set to the frame's serialisation time
@@ -576,6 +577,7 @@ class P4SwitchNetDevice : public NetDevice
     bool m_enableTracing; //!< Deprecated "EnableTracing" attribute (no effect)
     bool m_enableSwap;
     uint32_t m_switchArch;
+    uint32_t m_dropPort{511}; //!< "DropPort" attribute, passed to the core
 
     std::string m_jsonPath;
     std::string m_flowTablePath;

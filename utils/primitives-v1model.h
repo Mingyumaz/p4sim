@@ -184,14 +184,25 @@ REGISTER_PRIMITIVE(shift_right);
 
 class drop : public ActionPrimitive<>
 {
+  public:
+    // BMv2 creates the primitive while the switch loads its program: it keeps
+    // the drop port of that switch (see P4SwitchCore::SetDropPort())
+    drop()
+        : m_dropPort(ns3::P4SwitchCore::LoadingDropPort())
+    {
+    }
+
+  private:
     void operator()()
     {
-        get_field("standard_metadata.egress_spec").set(SSWITCH_DROP_PORT);
+        get_field("standard_metadata.egress_spec").set(m_dropPort);
         if (get_phv().has_field("intrinsic_metadata.mcast_grp"))
         {
             get_field("intrinsic_metadata.mcast_grp").set(0);
         }
     }
+
+    uint32_t m_dropPort; ///< the drop port of the switch
 };
 
 REGISTER_PRIMITIVE(drop);
@@ -199,6 +210,14 @@ REGISTER_PRIMITIVE(drop);
 // mark_to_drop(standard_metadata): what p4c emits for v1model's mark_to_drop()
 class mark_to_drop : public ActionPrimitive<Header&>
 {
+  public:
+    // As drop: the drop port of the switch that loads the program
+    mark_to_drop()
+        : m_dropPort(ns3::P4SwitchCore::LoadingDropPort())
+    {
+    }
+
+  private:
     void operator()(Header& standardMetadata)
     {
         const bm::HeaderType& type = standardMetadata.get_header_type();
@@ -206,13 +225,15 @@ class mark_to_drop : public ActionPrimitive<Header&>
         int mcastGrp = type.get_field_offset("mcast_grp");
         if (egressSpec != -1)
         {
-            standardMetadata.get_field(egressSpec).set(SSWITCH_DROP_PORT);
+            standardMetadata.get_field(egressSpec).set(m_dropPort);
         }
         if (mcastGrp != -1)
         {
             standardMetadata.get_field(mcastGrp).set(0);
         }
     }
+
+    uint32_t m_dropPort; ///< the drop port of the switch
 };
 
 REGISTER_PRIMITIVE(mark_to_drop);

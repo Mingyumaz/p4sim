@@ -134,8 +134,6 @@ line (bridge ports only, the old timing model) and gets no more changes.
     DPTP ranges are in the profile but not used for jitter).
   - The fixed time from the ingress pipeline into the queue (between Model A's
     T2 and DPTP's Q) has no value; no control-plane delay for Tofino.
-- **Smaller gaps, to do when a test or user needs them:**
-  - a configurable drop port (all switches of a simulation would share it);
 
 ## Performance
 
