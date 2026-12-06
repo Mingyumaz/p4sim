@@ -25,6 +25,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <set>
 #include <string>
@@ -461,7 +462,8 @@ class P4SwitchCore : public bm::Switch
                                         bool reset_default_entry) override;
 
     /// @brief Reset the state of the switch (runtime API): its tables are empty
-    ///        afterwards, so the learning table forgets its entries
+    ///        afterwards, so the learning table forgets its entries. The groups of
+    ///        action selectors are deleted first, since BMv2 keeps their handles.
     bm::RuntimeInterface::ErrorCode reset_state() override;
 
     // === Counters and meters of the runtime API (runtime CLI, P4RuntimeApi) ===
@@ -1183,6 +1185,14 @@ class P4SwitchCore : public bm::Switch
     uint64_t m_egressBusyDrops{0};                                //!< see GetEgressBusyDrops()
     std::set<std::string> m_warnings;                    //!< printed by WarnOnce()
     std::unique_ptr<P4LearningTable> m_learningTable;    //!< see SetLearningTable()
+    /// The action profiles whose groups reset_state() could not delete, since
+    /// a table_clear left them in use: BMv2 keeps their handles, and reading
+    /// their groups would write past the end of a vector. load_new_config()
+    /// empties it.
+    std::set<std::string> m_staleGroupHandles;
+    /// Guards m_staleGroupHandles: the runtime CLI calls reset_state() from the
+    /// Thrift server's thread
+    std::mutex m_staleGroupHandlesMutex;
 };
 
 } // namespace ns3

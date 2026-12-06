@@ -1,0 +1,29 @@
+# An action profile (members of selector_v1model.p4): the entries of by_dst
+# point to members, so two entries can share one action. The commands of
+# simple_switch_CLI all run before the first frame. A frame that misses by_dst
+# (and by_type, which has no entries here) leaves on port 0, where it came in.
+
+act_prof_create_member members forward 1              # member 0
+act_prof_create_member members forward_tag 1 0x88b5   # member 1
+act_prof_create_member members drop                   # member 2
+act_prof_create_member members forward 2              # member 3, deleted below
+table_indirect_add by_dst 00:00:00:00:00:01 => 0      # entry 0
+table_indirect_add by_dst 00:00:00:00:00:02 => 1      # entry 1
+table_indirect_add by_dst 00:00:00:00:00:03 => 1      # entry 2: member 1 too
+table_indirect_add by_dst 00:00:00:00:00:04 => 2      # entry 3
+table_indirect_add by_dst 00:00:00:00:00:05 => 3      # entry 4, deleted below
+table_indirect_delete by_dst 4
+act_prof_delete_member members 3
+act_prof_modify_member members forward 0 => 2         # member 0 forwards to port 2
+
+#        dst          src          type
+packet 0 000000000001 000000000010 0800  00000001   # member 0: port 2
+packet 0 000000000002 000000000010 0800  00000002   # member 1: port 1, type 88b5
+packet 0 000000000003 000000000010 0800  00000003   # member 1
+packet 0 000000000004 000000000010 0800  00000004   # member 2: dropped
+packet 0 000000000005 000000000010 0800  00000005   # no entry: port 0
+
+expect 2 000000000001 000000000010 0800  00000001
+expect 1 000000000002 000000000010 88b5  00000002
+expect 1 000000000003 000000000010 88b5  00000003
+expect 0 000000000005 000000000010 0800  00000005

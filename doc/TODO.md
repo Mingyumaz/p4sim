@@ -137,8 +137,6 @@ line (bridge ports only, the old timing model) and gets no more changes.
 - **Smaller gaps, to do when a test or user needs them:**
   - a configurable drop port (all switches of a simulation would share it);
   - a mirroring session with both a port and a multicast group;
-  - the other PRE commands of `simple_switch_CLI` in the STF harness
-    (`mc_node_update`, `mc_node_dissociate`, `mc_mgrp_destroy`, ...).
 
 ## Performance
 
@@ -146,11 +144,12 @@ Measured in [performance.md](performance.md) (November 2026); the shares are of
 the run time in the default build.
 
 - **Flow-table commands that only the CLI runs.** The flow table runs in the
-  process (`P4FlowTableLoader`), but a file with another command (action
-  profiles and indirect tables, `table_modify`, `table_delete`,
-  `counter_reset`, `mc_node_update`, the PRE commands of PNA, ...) still starts
-  the Python CLI for the whole file, at about 85 ms per switch. Add them to the
-  loader, with cases in `p4-flow-table-loader`, when a flow table needs them.
+  process (`P4FlowTableLoader`), but a file with another command (the ones that
+  only print, such as `table_dump` or `counter_read`, `reset_state`, the
+  deprecated `table_indirect_*_member` forms, the PRE commands of PNA, which
+  `bm_CLI` cannot run either) still starts the Python CLI for the whole file, at
+  about 85 ms per switch. Add them to the loader, with cases in
+  `p4-flow-table-loader`, when a flow table needs them.
 - **The time per hop grows with the network**: the instructions per hop stay the
   same, but from k=4 to k=8 the cycles per hop double (77,000 to 151,000), as the
   state of 80 BMv2 switches no longer fits in the caches. Fewer allocations per
@@ -195,6 +194,15 @@ the run time in the default build.
     manager's thread even when the manager was never started, which crashes
     with glibc 2.43 (Ubuntu 26.04). P4sim is not affected: its switches have a
     device manager without ports instead of BMI.
+  - Upstream fix for BMv2's action profiles (1.15.8, also its main branch):
+    `ActionProfile::reset_state()` does not free the handles of the groups, so
+    reading the groups afterwards (`act_prof_dump`) writes past the end of a
+    vector, and a new group gets a handle that BMv2 no longer holds;
+    `P4SwitchCore::reset_state()` deletes the groups first. And `table_clear` of
+    an indirect table keeps the references of its entries: their members and
+    groups stay in use, and `P4SwitchCore::reset_state()` cannot delete them;
+    it then warns and leaves the groups of that action profile alone until a
+    new program is loaded.
 - **Deprecated, to remove in the next major version:** the attributes
   `ChannelType` and `EnableTracing`, and the meter-array overloads of
   `P4Controller::SetMeterRates()`, `GetMeterRates()` and `ResetMeterRates()`

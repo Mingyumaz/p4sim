@@ -172,3 +172,170 @@ set_queue_rate 500 1
 set_queue_rate 100 2 7
 set_queue_depth x
 set_queue_rate
+
+# Changing, deleting and clearing entries (t_lpm has the handles 0 to 7)
+table_modify t_lpm forward 1 => 11
+table_modify MyIngress.t_lpm drop 2 =>
+table_modify t_lpm forward 3 12
+table_modify t_lpm mcast 4 => 2
+table_modify t_lpm forward 99 => 1
+table_modify t_lpm forward x => 1
+table_modify t_lpm forward -1 => 1
+table_modify t_lpm nosuch 1 => 1
+table_modify t_lpm forward 1 =>
+table_modify t_lpm forward 1 => 1 2
+table_modify t_lpm forward 1 => 0x10000
+table_modify nosuch forward 1 => 1
+table_modify t_lpm forward
+table_delete t_lpm 5
+table_delete MyIngress.t_lpm 5
+table_delete t_lpm x
+table_delete t_lpm
+table_delete nosuch 0
+table_add t_lpm forward 10.8.0.0/16 => 8
+table_clear t_range
+table_clear t_range x
+table_clear nosuch
+table_set_default t_lpm6 forward 3
+table_reset_default t_lpm6
+table_reset_default MyIngress.t_keyless
+table_reset_default t_const_default
+table_reset_default nosuch
+table_reset_default
+
+# Resetting counters and registers, then writing some of them again
+counter_reset MyIngress.frames
+counter_reset hits
+counter_reset member_hits
+counter_reset nosuch
+counter_reset
+counter_write frames 2 9 900
+counter_write hits 0 3 300
+register_reset reg32
+register_reset MyIngress.reg64
+register_reset nosuch
+register_reset reg32 1
+register_write reg32 2 5
+
+# Changing and removing multicast nodes and groups
+mc_node_update 0 4 5 | 2
+mc_node_update 1 7
+mc_node_update 2 | 1 2
+mc_node_update 9 1
+mc_node_update x 1
+mc_node_update 0 x
+mc_node_update 0 1 1
+mc_node_update 0 1 | -2
+mc_node_update 0
+mc_mgrp_create 3
+mc_node_create 7 6
+mc_node_associate 3 3
+mc_node_dissociate 3 3
+mc_node_dissociate 3 3
+mc_node_dissociate x 3
+mc_node_dissociate 3 x
+mc_node_dissociate 3
+mc_node_destroy 3
+mc_node_destroy 3
+mc_node_destroy
+mc_mgrp_destroy 3
+mc_mgrp_destroy 3
+mc_mgrp_destroy x
+mc_mgrp_destroy
+
+# An action profile (members of t_indirect): members 0 to 4
+act_prof_create_member members forward 1
+act_prof_create_member MyIngress.members forward 2
+act_prof_create_member members drop
+act_prof_create_member members noop
+act_prof_create_member members forward 0x1ff
+act_prof_create_member members forward
+act_prof_create_member members forward 1 2
+act_prof_create_member members forward 0x200
+act_prof_create_member members mcast 1
+act_prof_create_member nosuch forward 1
+act_prof_create_member members
+act_prof_modify_member members forward 0 => 5
+act_prof_modify_member members drop 1 =>
+act_prof_modify_member members forward 4 6
+act_prof_modify_member members forward 99 => 1
+act_prof_modify_member members forward x => 1
+act_prof_modify_member members nosuch 0 => 1
+act_prof_modify_member members forward 0 =>
+act_prof_delete_member members 3
+act_prof_delete_member members 3
+act_prof_delete_member members x
+act_prof_delete_member members
+act_prof_create_group members
+table_indirect_add t_indirect 10.0.0.1&&&255.255.255.255 => 0 10
+table_indirect_add t_indirect 10.0.0.0&&&255.0.0.0 => 1 20
+table_indirect_add MyIngress.t_indirect 0x0b000000&&&0xff000000 => 2 5
+table_indirect_add t_indirect 12.0.0.0&&&255.0.0.0 => 99 5
+table_indirect_add t_indirect 12.0.0.0&&&255.0.0.0 => 3 5
+table_indirect_add t_indirect 12.0.0.0&&&255.0.0.0 0 5
+table_indirect_add t_indirect 12.0.0.0&&&255.0.0.0 => 0 1 5
+table_indirect_add t_indirect 12.0.0.0&&&255.0.0.0 => x 5
+table_indirect_add t_indirect 12.0.0.0&&&255.0.0.0 => 0 x
+table_indirect_add t_indirect 12.0.0.0 => 0 5
+table_indirect_add t_indirect 10.0.0.1&&&255.255.255.255 => 0 10
+table_indirect_add t_lpm 10.0.0.0/8 => 0
+table_indirect_add_with_group t_indirect 10.0.0.0&&&255.0.0.0 => 0 1
+table_add t_indirect forward 10.0.0.0&&&255.0.0.0 => 1 5
+table_modify t_indirect forward 0 => 1
+table_delete t_indirect 0
+table_indirect_set_default t_indirect 2
+table_indirect_set_default t_indirect 99
+table_indirect_set_default t_indirect x
+table_indirect_set_default t_lpm 0
+table_indirect_delete t_indirect 1
+table_indirect_delete MyIngress.t_indirect 1
+table_indirect_delete t_indirect x
+table_indirect_delete t_lpm 0
+act_prof_delete_member members 0
+# BMv2's table_clear keeps the references of the entries: member 1 stays in use
+table_indirect_add t_indirect 10.0.0.3&&&255.255.255.255 => 1 30
+table_clear t_indirect
+act_prof_delete_member members 1
+table_indirect_add t_indirect 10.0.0.2&&&255.255.255.255 => 4 30
+
+# An action selector (groups of t_selector): members 0 to 3, groups 0 to 2
+act_prof_create_member groups forward 1
+act_prof_create_member groups forward 2
+act_prof_create_member groups forward 3
+act_prof_create_member groups drop
+act_prof_create_group groups
+act_prof_create_group MyIngress.groups
+act_prof_create_group groups
+act_prof_create_group groups x
+act_prof_add_member_to_group groups 0 0
+act_prof_add_member_to_group groups 1 0
+act_prof_add_member_to_group groups 2 0
+act_prof_add_member_to_group groups 3 1
+act_prof_add_member_to_group groups 0 0
+act_prof_add_member_to_group groups 9 0
+act_prof_add_member_to_group groups 0 9
+act_prof_add_member_to_group groups x 0
+act_prof_add_member_to_group groups 0 x
+act_prof_add_member_to_group groups 0
+act_prof_add_member_to_group members 0 0
+act_prof_remove_member_from_group groups 1 0
+act_prof_remove_member_from_group groups 1 0
+act_prof_remove_member_from_group groups 1 x
+act_prof_delete_group groups 2
+act_prof_delete_group groups 2
+act_prof_delete_group groups x
+act_prof_delete_group members 0
+table_indirect_add_with_group t_selector 00:00:00:00:00:01 => 0
+table_indirect_add_with_group MyIngress.t_selector 00:00:00:00:00:02 => 1
+table_indirect_add_with_group t_selector 00:00:00:00:00:03 => 2
+table_indirect_add t_selector 00:00:00:00:00:04 => 1
+table_indirect_add_with_group t_selector 00:00:00:00:00:05 => 0 1
+table_indirect_set_default t_selector 0
+table_indirect_set_default_with_group t_selector 1
+table_indirect_set_default_with_group t_selector 2
+table_indirect_set_default_with_group t_indirect 0
+act_prof_delete_group groups 0
+table_indirect_delete t_selector 2
+table_indirect_reset_default t_lpm
+table_indirect_reset_default nosuch
+table_indirect_reset_default t_indirect
