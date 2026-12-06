@@ -510,6 +510,7 @@ P4CoreV1model::SendOrBuffer(uint32_t port, TransferFrame&& frame)
     }
     // With a transfer buffer, the port can take its next packet while it sends
     ScheduleEgressIfNeeded(port);
+    ReleaseTmFrame(port);
 }
 
 void
@@ -545,6 +546,7 @@ P4CoreV1model::TransmitFromBuffer(uint32_t port)
     }
     // The transfer buffer has room again
     ScheduleEgressIfNeeded(port);
+    ReleaseTmFrame(port);
 }
 
 void
@@ -1343,6 +1345,16 @@ P4CoreV1model::TmTransmit(uint32_t outPort, uint8_t priority, std::unique_ptr<Tm
                                                           << ", Size: " << frameBytes
                                                           << " bytes, Port: " << outPort);
 
+    if (GetTransferBufferSize() > 0)
+    {
+        // As on the output-queue path, the frame waits in the port's transfer
+        // buffer, and the port takes its next packet (here: the TM hands it the
+        // next frame) as soon as the buffer has room
+        m_tmFrameInBuffer.insert(outPort);
+        SendOrBuffer(outPort, TransferFrame{ns_packet, protocol, addr_index});
+        return;
+    }
+
     // Serialisation time is set by the port's channel (the PHY), not by the TM.
     // SendNs3Packet() reports whether the frame was actually handed to the wire
     // and, on a switched-Ethernet port, its serialisation time -- so we neither
@@ -1393,6 +1405,16 @@ P4CoreV1model::ScheduleTmNotifyTxDone(uint32_t outPort, Time delay, TmTxOutcome 
     }
     m_pendingTxDone[outPort] =
         Simulator::Schedule(delay, &P4CoreV1model::TmNotifyTxDone, this, outPort, outcome);
+}
+
+void
+P4CoreV1model::ReleaseTmFrame(uint32_t port)
+{
+    if (m_tmFrameInBuffer.count(port) > 0 && PortCanTakePacket(port, TransmitterFree(port)))
+    {
+        m_tmFrameInBuffer.erase(port);
+        ScheduleTmNotifyTxDone(port, Time(0), TmTxOutcome::TRANSMITTED);
+    }
 }
 
 void

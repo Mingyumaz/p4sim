@@ -20,7 +20,9 @@ After the egress pipeline, each port has a transfer buffer of
 of a hardware switch. A port takes its next packet from the egress queues when it
 is idle or its transfer buffer has room; the packet passes the egress pipeline
 at once and waits in the buffer, in order, for the frames before it. With 0, a
-port takes a packet only when it is idle, and the buffer stays empty.
+port takes a packet only when it is idle, and the buffer stays empty. With
+`EnableVoqFabric`, the traffic manager hands the port its next frame on the same
+condition ([traffic-manager.md](traffic-manager.md)).
 
 ## Events
 

@@ -40,8 +40,6 @@ line (bridge ports only, the old timing model) and gets no more changes.
 - **Still open.**
   - The default size of the transfer buffer: no public value; a rough
     estimate is one or two full-size frames at 100 Gbps. It is 0 for now.
-  - The transfer buffer does not work with `EnableVoqFabric` yet: the VOQ
-    traffic manager hands each port one frame at a time itself.
   - The queue depth: the dequeued packet does not count in `deq_qdepth` (as in
     BMv2), and neither do the frames in the transfer buffer.
 

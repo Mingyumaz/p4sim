@@ -299,6 +299,19 @@ class P4CoreV1model : public P4SwitchCore
     /// Bridge ports that are sending a frame of the TM: their device reports
     /// the end through PortTxComplete(), which then notifies the TM
     std::unordered_set<uint32_t> m_tmFrameOnBridgePort;
+
+    /// Ports with a transfer buffer whose last frame of the TM went into the
+    /// buffer, and the TM waits until the port can take its next packet
+    /// (ReleaseTmFrame())
+    std::unordered_set<uint32_t> m_tmFrameInBuffer;
+
+    /**
+     * @brief With a transfer buffer: if the TM waits for \p port and the port can
+     * take its next packet (it is idle, or its buffer has room), notify the TM,
+     * which then hands the port its next frame. The TM counts its frame as
+     * transmitted then: the transfer buffer never drops.
+     */
+    void ReleaseTmFrame(uint32_t port);
 }; // class P4CoreV1model
 
 } // namespace ns3

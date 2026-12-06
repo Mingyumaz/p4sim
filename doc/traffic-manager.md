@@ -77,6 +77,17 @@ frame and serve the next one of that port:
 So `totalTransmitted` counts only frames that reached the wire. Buffer release,
 queueing delays and the `EgressDequeue` trace happen at the dequeue.
 
+**With a transfer buffer** (`TransferBufferSize` of the switch, 0 by default),
+the frame waits after the egress pipeline in the port's transfer buffer, as on
+the output-queue path, and the core reports `TRANSMITTED` as soon as the port
+can take its next frame: at once if the port is idle or the buffer has room,
+otherwise when a frame leaves the buffer for the wire. So the TM hands a busy
+port up to `TransferBufferSize` frames ahead; the backlog stays in the TM's
+egress queues, where the priorities apply. As the buffer never drops,
+`totalTransmitted` still counts frames that reach the wire, unless the port's
+device refuses one later (its `MacTxDrop` trace counts it then), and the TM's
+delays do not contain the wait in the buffer.
+
 ## 3. Enabling the TM
 
 ```cpp

@@ -319,7 +319,7 @@ Attributes of ``ns3::P4SwitchNetDevice``:
      - Each output queue, in packets: per port and priority (v1model, PSA), or per port (PNA)
    * - ``TransferBufferSize``
      - 0
-     - Frames a port holds after the egress pipeline, besides the one it sends (v1model and PSA, not with ``EnableVoqFabric``)
+     - Frames a port holds after the egress pipeline, besides the one it sends (v1model, also with ``EnableVoqFabric``, and PSA)
    * - ``EnableVoqFabric``
      - false
      - V1model: use the VOQ + fabric traffic manager instead of the output queues
@@ -460,7 +460,7 @@ Troubleshooting
 Validation
 **********
 
-The module has 24 test suites with 313 test cases, from unit tests of
+The module has 24 test suites with 319 test cases, from unit tests of
 single classes to packet tests that send frames through a switch and check the
 frames that leave it (``p4-packet``, with test files in the format of p4c's
 STF).  Among them:
