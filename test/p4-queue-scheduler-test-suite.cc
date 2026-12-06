@@ -49,7 +49,10 @@
  *   and the root's rate shapes the port. A rate set while references wait
  *   reaches them. Buckets and limits per port and set at run time, on the
  *   scheduler alone; in the switch, a rate set during the simulation reaches
- *   the waiting frames at once.
+ *   the waiting frames at once. The same from a text (SetNodeRates(),
+ *   SetNodeLimits()) and from the flow-table commands set_node_rate and
+ *   set_node_limit, at start-up and in a file that the switch runs during the
+ *   simulation.
  * - A scheduler kept after its switch is destroyed holds no packet.
  * - PSA (program p4src/pifo/fields_psa): P4PifoScheduler and a PIFO tree whose
  *   root has a rate send by rank, the tree at the rate of the frames' bytes.
@@ -142,6 +145,7 @@ struct Options
 {
     std::string scheduler;                         ///< QueueScheduler; empty: the default
     std::string program{"pifo/pifo_v1model.json"}; ///< the BMv2 JSON, in test/p4src
+    std::string flowTable;                         ///< FlowTablePath; empty: none
     uint32_t arch{P4SWITCH_ARCH_V1MODEL};          ///< P4SwitchArch
     uint32_t queueSize{128};                       ///< QueueBufferSize
     uint32_t transferBuffer{0};                    ///< TransferBufferSize
@@ -167,7 +171,7 @@ BuildNetwork(const Options& o, std::vector<Arrival>* arrivals)
     net.sw->SetAttribute("P4SwitchArch", UintegerValue(o.arch));
     net.sw->SetAttribute("JsonPath",
                          StringValue(std::string(NS_TEST_SOURCEDIR) + "/p4src/" + o.program));
-    net.sw->SetAttribute("FlowTablePath", StringValue(""));
+    net.sw->SetAttribute("FlowTablePath", StringValue(o.flowTable));
     net.sw->SetAttribute("QueueBufferSize", UintegerValue(o.queueSize));
     if (!o.scheduler.empty())
     {
@@ -3112,6 +3116,59 @@ class PifoTreeNodeSettingsTestCase : public TestCase
     }
 };
 
+/// When RunRateChange() sends its frames, in ms
+constexpr uint32_t RATE_CHANGE_SENT_MS = 3;
+
+/**
+ * The rate change of SchedulerLifetimeTestCase: Tree root(a,b) with a at
+ * 1 Mbps, six frames to a at RATE_CHANGE_SENT_MS; at \p changed, a gets 10 Mbps
+ * at port 1, by SetNodeRate() or by the flow-table file \p flowTable, which
+ * the switch runs then (LoadFlowTableToSwitch())
+ * \param changed when the rate changes
+ * \param flowTable empty, or the file
+ * \param loaded if not null, set to what LoadFlowTableToSwitch() returned
+ * \return the frames that reached the receiver
+ */
+std::vector<Arrival>
+RunRateChange(Time changed, const std::string& flowTable, int* loaded)
+{
+    std::vector<Arrival> arrivals;
+    Options o;
+    o.scheduler = "ns3::P4PifoTreeScheduler[Tree=root(a,b)|NodeRates=a:1Mbps]";
+    o.program = "pifo/tree_v1model.json";
+    Network net;
+    Simulator::Schedule(MilliSeconds(1), [&]() {
+        net = BuildNetwork(o, &arrivals);
+        for (uint32_t k = 0; k < 6; k++)
+        {
+            Simulator::Schedule(MilliSeconds(RATE_CHANGE_SENT_MS) - Simulator::Now(),
+                                &SendTreeFrame,
+                                net.sender,
+                                net.receiver->GetAddress(),
+                                200 + k,
+                                TreeFrame{0, {0, 0, 0}});
+        }
+    });
+    Simulator::Schedule(changed, [&]() {
+        if (flowTable.empty())
+        {
+            Ptr<P4PifoTreeScheduler> tree =
+                DynamicCast<P4PifoTreeScheduler>(net.sw->GetV1ModelCore()->GetQueueScheduler());
+            tree->SetNodeRate(1, "a", DataRate("10Mbps"));
+            return;
+        }
+        int result = net.sw->GetCore()->LoadFlowTableToSwitch(flowTable);
+        if (loaded)
+        {
+            *loaded = result;
+        }
+    });
+    Simulator::Stop(MilliSeconds(12));
+    Simulator::Run();
+    Simulator::Destroy();
+    return arrivals;
+}
+
 /**
  * \ingroup p4sim-tests
  * The switch and its scheduler:
@@ -3121,10 +3178,10 @@ class PifoTreeNodeSettingsTestCase : public TestCase
  *   read: strict priority, a PIFO and a PIFO tree, each with frames queued.
  * - A rate set during the simulation reaches the waiting frames at once:
  *   Tree root(a,b) with a at 1 Mbps, six frames to a; 500 us after they came,
- *   SetNodeRate() sets a to 10 Mbps. Frame 0 left at once and the bucket
- *   lacks its bits less those of 500 us at 1 Mbps; frame 1 leaves once the
- *   bucket holds them at 10 Mbps (not after L(0) x 8 us, the time of the old
- *   rate), and the others L(previous) x 0.8 us apart.
+ *   SetNodeRate() sets a to 10 Mbps (RunRateChange()). Frame 0 left at once
+ *   and the bucket lacks its bits less those of 500 us at 1 Mbps; frame 1
+ *   leaves once the bucket holds them at 10 Mbps (not after L(0) x 8 us, the
+ *   time of the old rate), and the others L(previous) x 0.8 us apart.
  */
 class SchedulerLifetimeTestCase : public TestCase
 {
@@ -3159,33 +3216,8 @@ class SchedulerLifetimeTestCase : public TestCase
             NS_TEST_EXPECT_MSG_EQ(kept->GetDrops(), 0, "The drops: " << scheduler);
         }
 
-        std::vector<Arrival> arrivals;
-        Options o;
-        o.scheduler = "ns3::P4PifoTreeScheduler[Tree=root(a,b)|NodeRates=a:1Mbps]";
-        o.program = "pifo/tree_v1model.json";
-        Network net;
-        const Time sent = MilliSeconds(3);
-        const Time changed = sent + MicroSeconds(500);
-        Simulator::Schedule(MilliSeconds(1), [&]() {
-            net = BuildNetwork(o, &arrivals);
-            for (uint32_t k = 0; k < 6; k++)
-            {
-                Simulator::Schedule(sent - Simulator::Now(),
-                                    &SendTreeFrame,
-                                    net.sender,
-                                    net.receiver->GetAddress(),
-                                    200 + k,
-                                    TreeFrame{0, {0, 0, 0}});
-            }
-        });
-        Simulator::Schedule(changed, [&]() {
-            Ptr<P4PifoTreeScheduler> tree =
-                DynamicCast<P4PifoTreeScheduler>(net.sw->GetV1ModelCore()->GetQueueScheduler());
-            tree->SetNodeRate(1, "a", DataRate("10Mbps"));
-        });
-        Simulator::Stop(MilliSeconds(12));
-        Simulator::Run();
-        Simulator::Destroy();
+        const Time changed = MilliSeconds(RATE_CHANGE_SENT_MS) + MicroSeconds(500);
+        std::vector<Arrival> arrivals = RunRateChange(changed, "", nullptr);
         NS_TEST_ASSERT_MSG_EQ(Str(FrameNumbers(arrivals)), "0 1 2 3 4 5 ", "All, in order");
         auto us = [&arrivals](size_t k) { return arrivals[k].time.GetSeconds() * 1e6; };
         auto bytes = [](size_t k) { return 214.0 + k; };
@@ -3204,6 +3236,203 @@ class SchedulerLifetimeTestCase : public TestCase
                                       "Frame " << k << " at 10 Mbps");
         }
     }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * P4PifoTreeScheduler::SetNodeRates() and SetNodeLimits() alone (Tree
+ * root(a,b), no switch), which run the flow-table commands set_node_rate and
+ * set_node_limit:
+ * - entries for every port and for single ports, where a port's own wins in
+ *   any order; rate 0 and limit 0 remove them, for a port also against the
+ *   node's entry for every port;
+ * - a text with a mistake says what is wrong and changes nothing.
+ */
+class PifoTreeNodeTextTestCase : public TestCase
+{
+  public:
+    PifoTreeNodeTextTestCase()
+        : TestCase("PIFO tree buckets and limits from a text")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        Ptr<P4PifoTreeScheduler> s = CreateObject<P4PifoTreeScheduler>();
+        s->SetAttribute("Tree", StringValue("root(a,b)"));
+        s->Configure(7, 64, 8);
+        auto rate = [&s](uint32_t port, const std::string& node) {
+            std::pair<DataRate, uint64_t> r = s->GetNodeRate(port, node);
+            return std::to_string(r.first.GetBitRate()) + ":" + std::to_string(r.second);
+        };
+        NS_TEST_EXPECT_MSG_EQ(s->SetNodeRates("2/a:50Mbps, a:30Mbps:3000,b:5Mbps"), "", "Rates");
+        NS_TEST_EXPECT_MSG_EQ(rate(1, "a"), "30000000:3000", "Port 1, a");
+        NS_TEST_EXPECT_MSG_EQ(rate(2, "a"), "50000000:0", "Port 2's own a, named first");
+        NS_TEST_EXPECT_MSG_EQ(rate(2, "b"), "5000000:0", "Port 2, b");
+        NS_TEST_EXPECT_MSG_EQ(s->SetNodeRates("2/b:0"), "", "Port 2's b removed");
+        NS_TEST_EXPECT_MSG_EQ(rate(2, "b"), "0:0", "Port 2, b: none");
+        NS_TEST_EXPECT_MSG_EQ(rate(1, "b"), "5000000:0", "Port 1, b: kept");
+        NS_TEST_EXPECT_MSG_EQ(s->SetNodeRates("a:0"), "", "a removed");
+        NS_TEST_EXPECT_MSG_EQ(rate(1, "a") + " " + rate(2, "a"), "0:0 0:0", "a: none");
+
+        NS_TEST_EXPECT_MSG_EQ(s->SetNodeLimits("1/a:2, a:32"), "", "Limits");
+        NS_TEST_EXPECT_MSG_EQ(s->GetNodeLimit(1, "a"), 2, "Port 1's own limit, named first");
+        NS_TEST_EXPECT_MSG_EQ(s->GetNodeLimit(2, "a"), 32, "Port 2, a");
+        NS_TEST_EXPECT_MSG_EQ(s->SetNodeLimits("1/a:0"), "", "Port 1's limit removed");
+        NS_TEST_EXPECT_MSG_EQ(s->GetNodeLimit(1, "a"), 0, "Port 1, a: none");
+        NS_TEST_EXPECT_MSG_EQ(s->GetNodeLimit(2, "a"), 32, "Port 2, a: kept");
+
+        const std::vector<std::pair<std::string, std::string>> rates = {
+            {"b:7Mbps, c:1Mbps", "the tree root(a,b) has no node \"c\""},
+            {"b", "\"b\" is not [port/]node:rate or [port/]node:rate:burst"},
+            {"b:1Mbps:1:2", "\"b:1Mbps:1:2\" is not [port/]node:rate or [port/]node:rate:burst"},
+            {"x/b:1Mbps", "\"x/b\" has no port number before the '/'"},
+            {"b:7Mbps, b:1Mbps", "b twice"},
+            {"b:fast", "\"fast\" is no rate, such as 30Mbps or 0"},
+            {"b:7Mbps:lots", "the burst \"lots\" is no number of bytes"},
+        };
+        for (const auto& [text, error] : rates)
+        {
+            NS_TEST_EXPECT_MSG_EQ(s->SetNodeRates(text), error, "SetNodeRates(\"" << text << "\")");
+        }
+        NS_TEST_EXPECT_MSG_EQ(rate(1, "b"), "5000000:0", "Port 1, b: the mistakes changed nothing");
+        const std::vector<std::pair<std::string, std::string>> limits = {
+            {"b:3, c:3", "the tree root(a,b) has no node \"c\""},
+            {"b", "\"b\" is not [port/]node:packets"},
+            {"b:many", "\"many\" is no number of packets"},
+        };
+        for (const auto& [text, error] : limits)
+        {
+            NS_TEST_EXPECT_MSG_EQ(s->SetNodeLimits(text),
+                                  error,
+                                  "SetNodeLimits(\"" << text << "\")");
+        }
+        NS_TEST_EXPECT_MSG_EQ(s->GetNodeLimit(1, "b"),
+                              0,
+                              "Port 1, b: the mistakes changed nothing");
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * The flow-table commands set_node_rate and set_node_limit
+ * (P4FlowTableLoader) in a switch with a PIFO tree:
+ * - at start-up (FlowTablePath; v1model, program tree, Tree root(a,b)): the
+ *   buckets and limits for every port and for port 1, entries separated by
+ *   spaces or commas; a port's own entry wins in any order; a command with a
+ *   mistake prints the scheduler's message with its line and changes nothing;
+ * - a switch without a PIFO tree (strict priority) prints that it has none;
+ * - PSA (program fields_psa, Tree root): the root's bucket and limit;
+ * - during the simulation (RunRateChange()): a file with set_node_rate that
+ *   the switch runs then (LoadFlowTableToSwitch()) changes the rate as
+ *   SetNodeRate() does, so the same frames arrive at the same times.
+ */
+class PifoTreeFlowTableTestCase : public TestCase
+{
+  public:
+    PifoTreeFlowTableTestCase()
+        : TestCase("PIFO tree buckets and limits from the flow table, also during the simulation")
+    {
+    }
+
+  private:
+    /// Build the switch of \p o with the flow table \p text, in the file \p name;
+    /// \return what it printed on stderr meanwhile
+    std::string Load(Options o, const std::string& name, const std::string& text)
+    {
+        o.flowTable = CreateTempDirFilename(name);
+        std::ofstream(o.flowTable) << text;
+        std::ostringstream errors;
+        std::streambuf* cerrBuffer = std::cerr.rdbuf(errors.rdbuf());
+        m_net = BuildNetwork(o, &m_arrivals);
+        std::cerr.rdbuf(cerrBuffer);
+        m_path = o.flowTable;
+        return errors.str();
+    }
+
+    /// \return the PIFO tree of the switch
+    Ptr<P4PifoTreeScheduler> Tree() const
+    {
+        return DynamicCast<P4PifoTreeScheduler>(m_net.sw->GetCore()->GetQueueScheduler());
+    }
+
+    /// \return the bucket of \p node at \p port, as "rate:burst"
+    std::string Rate(uint32_t port, const std::string& node) const
+    {
+        std::pair<DataRate, uint64_t> r = Tree()->GetNodeRate(port, node);
+        return std::to_string(r.first.GetBitRate()) + ":" + std::to_string(r.second);
+    }
+
+    void DoRun() override
+    {
+        Options o;
+        o.scheduler = "ns3::P4PifoTreeScheduler[Tree=root(a,b)]";
+        o.program = "pifo/tree_v1model.json";
+        std::string errors = Load(o,
+                                  "node_settings.txt",
+                                  "# The buckets and limits of the PIFO tree\n"
+                                  "set_node_rate b:7Mbps:1500, 1/b:5Mbps\n"
+                                  "set_node_limit a:4 1/b:2\n"
+                                  "set_node_rate b:9Mbps c:1Mbps\n"
+                                  "set_node_limit\n"
+                                  "set_node_limit a:x\n"
+                                  "set_node_rate 1/a:20Mbps,a:30Mbps\n"
+                                  "set_node_rate ,\n");
+        NS_TEST_EXPECT_MSG_EQ(
+            errors,
+            m_path + ":4: set_node_rate b:9Mbps c:1Mbps\n" +
+                "    Error: the tree root(a,b) has no node \"c\"\n" + m_path +
+                ":5: set_node_limit\n" + "    Error: Insufficient number of args\n" + m_path +
+                ":6: set_node_limit a:x\n" + "    Error: \"x\" is no number of packets\n" + m_path +
+                ":8: set_node_rate ,\n" + "    Error: Insufficient number of args\n",
+            "The commands with mistakes");
+        NS_TEST_EXPECT_MSG_EQ(Rate(1, "b"), "5000000:0", "Port 1's own b");
+        NS_TEST_EXPECT_MSG_EQ(Rate(2, "b"), "7000000:1500", "b at another port");
+        NS_TEST_EXPECT_MSG_EQ(Rate(1, "a"), "20000000:0", "Port 1's own a, named first");
+        NS_TEST_EXPECT_MSG_EQ(Rate(2, "a"), "30000000:0", "a at another port");
+        NS_TEST_EXPECT_MSG_EQ(Tree()->GetNodeLimit(1, "a"), 4, "a's limit at port 1");
+        NS_TEST_EXPECT_MSG_EQ(Tree()->GetNodeLimit(1, "b"), 2, "Port 1's own limit of b");
+        NS_TEST_EXPECT_MSG_EQ(Tree()->GetNodeLimit(2, "b"), 0, "No limit of b at another port");
+        Simulator::Destroy();
+
+        errors = Load(Options(), "node_settings_no_tree.txt", "set_node_limit a:3\n");
+        NS_TEST_EXPECT_MSG_EQ(errors,
+                              m_path + ":1: set_node_limit a:3\n" +
+                                  "    Error: the switch has no PIFO tree (QueueScheduler "
+                                  "P4PifoTreeScheduler)\n",
+                              "Strict priority has no PIFO tree");
+        Simulator::Destroy();
+
+        o = Options();
+        o.arch = P4SWITCH_ARCH_PSA;
+        o.program = "pifo/fields_psa.json";
+        o.scheduler = "ns3::P4PifoTreeScheduler[Tree=root|RankFields=a]";
+        errors = Load(o,
+                      "node_settings_psa.txt",
+                      "set_node_rate root:10Mbps:3000\nset_node_limit root:9\n");
+        NS_TEST_EXPECT_MSG_EQ(errors, "", "PSA: no errors");
+        NS_TEST_EXPECT_MSG_EQ(Rate(1, "root"), "10000000:3000", "PSA: the root's bucket");
+        NS_TEST_EXPECT_MSG_EQ(Tree()->GetNodeLimit(1, "root"), 9, "PSA: the root's limit");
+        Simulator::Destroy();
+        m_net = Network();
+
+        const Time changed = MilliSeconds(RATE_CHANGE_SENT_MS) + MicroSeconds(500);
+        const std::string file = CreateTempDirFilename("node_rate_later.txt");
+        std::ofstream(file) << "set_node_rate 1/a:10Mbps\n";
+        int loaded = -1;
+        std::vector<Arrival> byFile = RunRateChange(changed, file, &loaded);
+        std::vector<Arrival> byCall = RunRateChange(changed, "", nullptr);
+        NS_TEST_EXPECT_MSG_EQ(loaded, 0, "The file ran without an error");
+        NS_TEST_EXPECT_MSG_EQ(byFile.size(), 6, "All frames");
+        NS_TEST_EXPECT_MSG_EQ((byFile == byCall),
+                              true,
+                              "The same frames at the same times as with SetNodeRate()");
+    }
+
+    Network m_net;                   ///< the switch of Load()
+    std::vector<Arrival> m_arrivals; ///< the frames that its receiver got
+    std::string m_path;              ///< the flow table of Load()
 };
 
 /**
@@ -3352,6 +3581,8 @@ static class P4QueueSchedulerTestSuite : public TestSuite
         AddTestCase(new PifoTreeRateSchedulerTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new PifoTreeNodeSettingsTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new SchedulerLifetimeTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new PifoTreeNodeTextTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new PifoTreeFlowTableTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new PsaPifoTestCase(), P4SIM_TEST_QUICK);
     }
 } g_p4QueueSchedulerTestSuite;

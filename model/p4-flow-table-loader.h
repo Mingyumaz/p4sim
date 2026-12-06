@@ -74,7 +74,13 @@ class P4SwitchCore;
  *   mc_node_associate, mc_node_dissociate, mc_node_destroy,
  *   mc_set_lag_membership; and mirroring_add, mirroring_add_mc;
  * - on v1model and PSA set_queue_depth and set_queue_rate, on v1model and the
- *   pipeline core mirroring_delete.
+ *   pipeline core mirroring_delete;
+ * - P4sim's own commands, which no runtime CLI has: set_node_rate and
+ *   set_node_limit set the token buckets and backlog limits of a PIFO tree
+ *   (P4PifoTreeScheduler::SetNodeRates() and SetNodeLimits(), with the
+ *   entries of its NodeRates and NodeLimits attributes, separated by spaces or
+ *   commas). A file that the CLI runs (see below, and FlowTableLoader Cli)
+ *   gets the CLI's "*** Unknown syntax" for them.
  *
  * The CLI's output is not kept, only its errors (P4SwitchCore), so for the
  * commands that only read and print the loader makes the calls that can fail

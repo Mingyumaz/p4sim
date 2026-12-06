@@ -82,13 +82,13 @@ line (bridge ports only, the old timing model) and gets no more changes.
   (off by default, as psa_switch does not).
   - PIFO trees (`ns3::P4PifoTreeScheduler`) schedule (`p4-pifo-hpfq`) and shape
     (token buckets and backlog limits per node, `NodeRates` and `NodeLimits`,
-    also per port and at run time with `SetNodeRate` and `SetNodeLimit`,
+    also per port and at run time with `SetNodeRate` and `SetNodeLimit` or the
+    flow-table commands `set_node_rate` and `set_node_limit`,
     `p4-pifo-shaping`; times from the program, `ShapingFields`); a PIFO gives
     minimum rates from a token bucket in the ingress (`p4-pifo-minrate`). Open:
     the scheduling transactions of the parent at
     the time a shaped element comes out, as in the PIFO paper (here the ranks
-    and times come from the ingress; only the built-in buckets run then);
-    a runtime CLI command for the buckets and limits (now only the API); a
+    and times come from the ingress; only the built-in buckets run then); a
     bucket below the root that holds its node's packets at the
     output, as Linux `tbf` (now it holds the node's references in front of
     the parent, which may send those that wait there back to back);

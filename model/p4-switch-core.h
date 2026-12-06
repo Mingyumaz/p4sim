@@ -324,6 +324,8 @@ class P4SwitchCore : public bm::Switch
      * commands that fail as ExecuteCliCommands() does. A file with a command or
      * value that only the CLI handles goes to ExecuteCliCommands() as a whole,
      * with a warning on stderr (once per command). With Cli, it always does.
+     * It can also run a file later in the simulation, such as one with
+     * set_node_rate, which changes the buckets of a PIFO tree at once.
      *
      * @param flowTablePath the path to the flow table file, empty for none
      * @return 0 if every command ran without an error, 1 otherwise

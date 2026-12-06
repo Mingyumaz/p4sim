@@ -22,6 +22,7 @@
 #include "ns3/p4-core-psa.h"
 #include "ns3/p4-core-v1model.h"
 #include "ns3/p4-nic-pna.h"
+#include "ns3/p4-pifo-tree-scheduler.h"
 #include "ns3/p4-switch-core.h"
 
 #include <algorithm>
@@ -1217,6 +1218,8 @@ struct P4FlowTableLoader::Command
         PVS_CLEAR,
         CRC16_PARAMETERS,
         CRC32_PARAMETERS,
+        NODE_RATES,  //!< P4sim's own: set_node_rate
+        NODE_LIMITS, //!< P4sim's own: set_node_limit
         // The commands that only read and print: the CLI's output is not kept,
         // only its errors, so the loader makes the calls that can fail
         NONE, //!< nothing that can fail: the CLI only prints
@@ -1456,6 +1459,7 @@ class LineParser
     Status MirroringAdd(bool multicast);
     Status MirroringDelete();
     Status SetQueue(bool rate);
+    Status NodeSettings(Op op);
     Status MeterArraySetRates();
     Status MeterSetRates();
     Status RegisterWrite();
@@ -1627,6 +1631,12 @@ LineParser::Parse(const std::string& text, std::string* name, std::string* why)
                                                           "mirroring_get",
                                                           "set_queue_depth",
                                                           "set_queue_rate"};
+    // P4sim's own commands, which no runtime CLI has: the buckets and limits of
+    // a PIFO tree (P4PifoTreeScheduler::SetNodeRates() and SetNodeLimits())
+    if (cmd == "set_node_rate" || cmd == "set_node_limit")
+    {
+        return NodeSettings(cmd == "set_node_rate" ? Op::NODE_RATES : Op::NODE_LIMITS);
+    }
     if (runtimeCommands.count(cmd) == 0 &&
         (m_target.cli == P4FlowTableLoader::Cli::BM || serviceCommands.count(cmd) == 0))
     {
@@ -2758,6 +2768,34 @@ LineParser::SetQueue(bool rate)
         return Unsupported("priority " + m_args[2] + " is not a queue of the switch");
     }
     m_command->op = rate ? Op::QUEUE_RATE : Op::QUEUE_DEPTH;
+    return Status::OK;
+}
+
+/// set_node_rate and set_node_limit: the entries of NodeRates or NodeLimits,
+/// separated by spaces or commas; the scheduler checks them when they run
+Status
+LineParser::NodeSettings(Op op)
+{
+    if (!AtLeast(1))
+    {
+        return Status::ERROR;
+    }
+    std::string text;
+    for (const std::string& arg : m_args)
+    {
+        const size_t first = arg.find_first_not_of(',');
+        if (first != std::string::npos)
+        {
+            text += (text.empty() ? "" : ",") +
+                    arg.substr(first, arg.find_last_not_of(',') - first + 1);
+        }
+    }
+    if (text.empty())
+    {
+        return Error("Insufficient number of args");
+    }
+    m_command->name = text;
+    m_command->op = op;
     return Status::OK;
 }
 
@@ -4021,6 +4059,23 @@ P4FlowTableLoader::Apply(P4SwitchCore& core, const Report& report) const
             if (rc != bm::CustomCrcErrorCode::SUCCESS)
             {
                 fail(c, CrcError(static_cast<int>(rc)));
+            }
+            break;
+        }
+        case Op::NODE_RATES:
+        case Op::NODE_LIMITS: {
+            Ptr<P4PifoTreeScheduler> tree =
+                DynamicCast<P4PifoTreeScheduler>(core.GetQueueScheduler());
+            if (!tree)
+            {
+                fail(c, "Error: the switch has no PIFO tree (QueueScheduler P4PifoTreeScheduler)");
+                break;
+            }
+            const std::string error =
+                (c.op == Op::NODE_RATES) ? tree->SetNodeRates(c.name) : tree->SetNodeLimits(c.name);
+            if (!error.empty())
+            {
+                fail(c, "Error: " + error);
             }
             break;
         }

@@ -143,9 +143,12 @@ on an assertion; the loader sends the bytes that BMv2 expects. The CLI's output
 is not kept, only its errors, so for the commands that only read and print
 (`table_dump`, `table_dump_entry`, `counter_read`, `register_read`,
 `meter_get_rates`, `pvs_get`, `show_tables`, `get_time_elapsed` and the like)
-the loader makes the calls that can fail and reports their errors. A command
-that the CLI does not know gets its `*** Unknown syntax` line, as in the CLI. A
-file with any other command (`help`, `shell`, `load_new_config_file`,
+the loader makes the calls that can fail and reports their errors. It also runs
+two commands of P4sim's own, `set_node_rate` and `set_node_limit`, for the
+buckets and limits of a PIFO tree ([Queue schedulers](#queue-schedulers)). Any
+other command that the CLI does not know gets its `*** Unknown syntax` line, as
+in the CLI. A file with one of the remaining commands (`help`, `shell`,
+`load_new_config_file`,
 `swap_configs`, `port_add`, `port_remove`, `write_config_to_file`,
 `serialize_state`, `set_toeplitz_hash_key`, `mc_dump`, the multicast commands
 of PNA, which `bm_CLI` cannot run either), or with a value at which the CLI
@@ -369,6 +372,26 @@ p4.SetDeviceAttribute("QueueScheduler",
   wait pass it again at the new rate, and the switch looks again when the
   port's next packet may leave. A lower limit drops no packet that is queued,
   only those that arrive.
+
+  The flow table file does the same with two commands of P4sim's own, which
+  take the entries of `NodeRates` and `NodeLimits`, separated by spaces or
+  commas; 0 removes a bucket or a limit, and a port's own entry wins in any
+  order, as in the attributes:
+
+  ```text
+  set_node_rate a:30Mbps:3000 2/b:10Mbps
+  set_node_limit a:32, 2/a:0
+  ```
+
+  A command with a mistake (a node that the tree does not have, a rate that is
+  none) changes nothing and is reported with its line, as a command that the
+  CLI rejects; so is the command on a switch without a PIFO tree. The switch
+  can also run such a file during the simulation
+  (`sw->GetCore()->LoadFlowTableToSwitch("rates.txt")` in a scheduled event),
+  and the new rates hold at once, as with `SetNodeRate()`. No runtime CLI has
+  these commands: a file that a CLI runs as a whole (`FlowTableLoader` Cli, or
+  a file with a command that only the CLI runs) gets `*** Unknown syntax` for
+  them.
 - A packet goes up the tree one level at a time: once its element has entered
   a node, the element of the level above waits for its time from the program,
   then for the bucket of the node below, and enters the parent. So a bucket sees
