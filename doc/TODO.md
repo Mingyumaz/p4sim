@@ -200,7 +200,9 @@ the run time in the default build.
     vector, and a new group gets a handle that BMv2 no longer holds;
     `P4SwitchCore::reset_state()` deletes the groups first. And `table_clear` of
     an indirect table keeps the references of its entries: their members and
-    groups stay in use, and `P4SwitchCore::reset_state()` cannot delete them.
+    groups stay in use, and `P4SwitchCore::reset_state()` cannot delete them;
+    it then warns and leaves the groups of that action profile alone until a
+    new program is loaded.
 - **Deprecated, to remove in the next major version:** the attributes
   `ChannelType` and `EnableTracing`, and the meter-array overloads of
   `P4Controller::SetMeterRates()`, `GetMeterRates()` and `ResetMeterRates()`

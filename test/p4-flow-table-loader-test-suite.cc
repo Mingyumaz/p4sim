@@ -479,6 +479,46 @@ class FlowTableResetTestCase : public TestCase
 
 /**
  * \ingroup p4sim-tests
+ * BMv2's table_clear keeps the references of an indirect table's entries, so
+ * reset_state cannot delete a selector group that such an entry pointed to,
+ * and BMv2 keeps its handle. A second reset_state must not read the groups of
+ * that action profile then, which would write past the end of a vector.
+ */
+class FlowTableResetAfterClearTestCase : public TestCase
+{
+  public:
+    FlowTableResetAfterClearTestCase()
+        : TestCase("v1model: reset_state twice after a table_clear of a selector table")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        std::string json = CreateDataDirFilename("p4src/flow_table/flow_table_v1model.json");
+        std::string flowTable = CreateTempDirFilename("flowtable_clear_selector.txt");
+        WriteFile(flowTable,
+                  "act_prof_create_member groups forward 1\n"
+                  "act_prof_create_group groups\n"
+                  "act_prof_add_member_to_group groups 0 0\n"
+                  "table_indirect_add_with_group t_selector 00:00:00:00:00:01 => 0\n"
+                  "table_clear t_selector\n");
+        Loaded loaded = Load(P4SWITCH_ARCH_V1MODEL, json, flowTable, "Auto");
+        NS_TEST_ASSERT_MSG_EQ(loaded.thrift, false, "The file went to the CLI");
+        P4RuntimeApi api(*loaded.sw->GetCore());
+        NS_TEST_EXPECT_MSG_EQ(api.ResetState(), 0, "The first reset_state failed");
+        NS_TEST_EXPECT_MSG_EQ(api.ResetState(), 0, "The second reset_state failed");
+    }
+
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
  * The in-process flow-table loader.
  */
 class P4FlowTableLoaderTestSuite : public TestSuite
@@ -525,6 +565,7 @@ class P4FlowTableLoaderTestSuite : public TestSuite
                                                "multicast groups",
                                                P4SWITCH_ARCH_PIPELINE),
                     P4SIM_TEST_QUICK);
+        AddTestCase(new FlowTableResetAfterClearTestCase, P4SIM_TEST_QUICK);
     }
 };
 

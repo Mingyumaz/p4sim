@@ -619,6 +619,9 @@ P4SwitchCore::load_new_config(const std::string& newConfig)
     if (rc == bm::RuntimeInterface::SUCCESS)
     {
         m_newConfigLoaded = true;
+        // The runtime API now works on the new program's action profiles
+        std::lock_guard<std::mutex> lock(m_staleGroupHandlesMutex);
+        m_staleGroupHandles.clear();
     }
     return rc;
 }
@@ -678,8 +681,10 @@ P4SwitchCore::reset_state()
     // groups first frees their handles. A group that an entry points to cannot
     // be deleted, so the entries of the tables with a selector are deleted
     // first, which reset_state does anyway; one by one, since BMv2's
-    // table_clear keeps the references (after a table_clear of such a table,
-    // its groups stay in use, and BMv2's fault remains).
+    // table_clear keeps the references. After a table_clear of such a table,
+    // its groups stay in use and BMv2's fault remains: then reading the groups
+    // of that action profile would write past the end of a vector, so it is
+    // left alone until a new program is loaded (m_staleGroupHandles).
     Json::Value root;
     Json::CharReaderBuilder reader;
     std::string errors;
@@ -700,12 +705,26 @@ P4SwitchCore::reset_state()
                     mt_indirect_reset_default_entry(0, name);
                 }
             }
+            std::lock_guard<std::mutex> lock(m_staleGroupHandlesMutex);
             for (const Json::Value& profile : pipeline["action_profiles"])
             {
                 const std::string name = profile["name"].asString();
+                if (m_staleGroupHandles.count(name) != 0)
+                {
+                    continue;
+                }
                 for (const auto& group : mt_act_prof_get_groups(0, name))
                 {
-                    mt_act_prof_delete_group(0, name, group.grp);
+                    if (mt_act_prof_delete_group(0, name, group.grp) != bm::MatchErrorCode::SUCCESS)
+                    {
+                        m_staleGroupHandles.insert(name);
+                    }
+                }
+                if (m_staleGroupHandles.count(name) != 0)
+                {
+                    WarnOnce("reset_state cannot delete the groups of action profile " + name +
+                             ", which table_clear left in use; BMv2 keeps their handles, so new "
+                             "groups of this profile are not safe (see doc/TODO.md)");
                 }
             }
         }
