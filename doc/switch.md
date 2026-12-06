@@ -120,19 +120,36 @@ lines use) and the same error messages. It runs the table commands
 `table_delete`, `table_clear`, `table_reset_default`), those of action profiles
 and selectors (`act_prof_create_member`, `act_prof_modify_member`,
 `act_prof_delete_member`, `act_prof_create_group`, `act_prof_delete_group`,
-`act_prof_add_member_to_group`, `act_prof_remove_member_from_group`) and of
-indirect tables (`table_indirect_add`, `table_indirect_add_with_group`,
+`act_prof_add_member_to_group`, `act_prof_remove_member_from_group`), also in
+their deprecated forms that name an indirect table (`table_indirect_create_member`
+and the like; as in the CLI, not for an action profile that two tables share),
+and of indirect tables (`table_indirect_add`, `table_indirect_add_with_group`,
 `table_indirect_delete`, `table_indirect_set_default`,
 `table_indirect_set_default_with_group`, `table_indirect_reset_default`),
 `meter_set_rates`, `meter_array_set_rates`, `counter_write`, `counter_reset`,
-`register_write`, `register_reset`, on v1model, PSA and the pipeline core those
-of the packet replication engine (`mc_mgrp_create`, `mc_mgrp_destroy`,
+`register_write`, `register_reset`, `reset_state` (BMv2 keeps the mirroring
+sessions and the values of parser value sets), the parser value sets
+(`pvs_add`, `pvs_remove`, `pvs_clear`), the custom CRCs (`set_crc16_parameters`,
+`set_crc32_parameters`), on v1model, PSA and the pipeline core those of the
+packet replication engine (`mc_mgrp_create`, `mc_mgrp_destroy`,
 `mc_node_create`, `mc_node_update`, `mc_node_associate`, `mc_node_dissociate`,
 `mc_node_destroy`, `mc_set_lag_membership`), and the mirroring and queue
-commands above. A file with any other command, or with
-a value at which the CLI itself would stop (an IPv4 byte above 255, for
-example), runs in the CLI as a whole, with a warning on stderr that names the
-command (once per command while the program runs). `Cli` always runs the CLI,
+commands above. One deviation: for a parser value set whose width is not 8n+1
+bits, BMv2 1.15.8's CLI sends the value of `pvs_add` and `pvs_remove` with a
+byte too many (Python 3 divides `(bitwidth + 7) / 8` as floats) and BMv2 stops
+on an assertion; the loader sends the bytes that BMv2 expects. The CLI's output
+is not kept, only its errors, so for the commands that only read and print
+(`table_dump`, `table_dump_entry`, `counter_read`, `register_read`,
+`meter_get_rates`, `pvs_get`, `show_tables`, `get_time_elapsed` and the like)
+the loader makes the calls that can fail and reports their errors. A command
+that the CLI does not know gets its `*** Unknown syntax` line, as in the CLI. A
+file with any other command (`help`, `shell`, `load_new_config_file`,
+`swap_configs`, `port_add`, `port_remove`, `write_config_to_file`,
+`serialize_state`, `set_toeplitz_hash_key`, `mc_dump`, the multicast commands
+of PNA, which `bm_CLI` cannot run either), or with a value at which the CLI
+itself would stop (an IPv4 byte above 255, for example), runs in the CLI as a
+whole, with a warning on stderr that names the command (once per command while
+the program runs). `Cli` always runs the CLI,
 a Python program per switch: about 85 ms per switch and 0.2 ms per entry,
 against 3 µs per entry in the process
 ([performance.md](performance.md)). The in-process load starts no Thrift server;

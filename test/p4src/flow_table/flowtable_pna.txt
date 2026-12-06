@@ -10,3 +10,11 @@ table_modify mac_port to_port 0 => 3
 table_delete mac_port 1
 table_delete mac_port 1
 table_reset_default mac_port
+table_num_entries mac_port
+table_dump mac_port
+table_dump_entry mac_port 0
+table_dump_entry mac_port 1
+set_queue_depth 1
+get_time_elapsed
+mirroring_add 1 1
+mirroring_get 1

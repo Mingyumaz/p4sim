@@ -29,11 +29,13 @@
 #include <bm/bm_sim/simple_pre_lag.h>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <json/json.h>
 #include <limits>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
 
 NS_LOG_COMPONENT_DEFINE("P4FlowTableLoader");
@@ -634,6 +636,23 @@ PreError(int code)
     return "Invalid PRE operation (" + CodeName(names, code) + ")";
 }
 
+std::string
+ParseVSetError(int code)
+{
+    static const std::vector<const char*> names = {"SUCCESS", "INVALID_PARSE_VSET_NAME", "ERROR"};
+    return "Invalid parser value set operation (" + CodeName(names, code) + ")";
+}
+
+std::string
+CrcError(int code)
+{
+    static const std::vector<const char*> names = {"SUCCESS",
+                                                   "INVALID_CALCULATION_NAME",
+                                                   "WRONG_TYPE_CALCULATION",
+                                                   "INVALID_CONFIG"};
+    return "Invalid crc operation (" + CodeName(names, code) + ")";
+}
+
 /// Python's "%d" % len(...) and str(int)
 std::string
 Str(size_t n)
@@ -690,6 +709,8 @@ struct P4FlowTableLoader::Program
         bool timeout{false};                    //!< support_timeout
         std::vector<KeyField> key;              //!< key fields
         std::set<std::string> actions;          //!< full names of its actions
+        std::string profile;                    //!< indirect: the name of its action profile
+        int profileSerial{-1};                  //!< indirect: ActionProfile::serial of it
     };
 
     /// An action profile (ActionProf of runtime_CLI.py)
@@ -698,6 +719,7 @@ struct P4FlowTableLoader::Program
         std::string name;              //!< full name
         bool selector{false};          //!< with_selection: it has groups
         std::set<std::string> actions; //!< full names of the actions of its tables
+        int serial{-1};                //!< the CLI's object: an index into profileRefs
     };
 
     /// A meter array (meter_arrays; PSA: also the Meter externs)
@@ -725,6 +747,14 @@ struct P4FlowTableLoader::Program
     std::map<std::string, Meter> meters;
     std::map<std::string, Counter> counters;
     std::set<std::string> registers;
+    /// The tables of each ActionProf object of the CLI (ref_cnt), by ActionProfile::serial.
+    /// A profile that a later pipeline (or, in the old JSON format, a later table)
+    /// gives again is a new object; the tables of the old one keep it.
+    std::vector<int> profileRefs;
+    /// Parser value sets: the compressed bit width (-1 if it is no integer)
+    std::map<std::string, int> parseVsets;
+    /// Custom CRC calculations (CUSTOM_CRC_CALCS): their width, 16 or 32
+    std::map<std::string, int> crcCalcs;
 
     /// A unique suffix (or the full name) -> the full name, for one kind of resource
     using Suffixes = std::unordered_map<std::string, std::string>;
@@ -734,6 +764,14 @@ struct P4FlowTableLoader::Program
     Suffixes meterSuffixes;
     Suffixes counterSuffixes;
     Suffixes registerSuffixes;
+    Suffixes parseVsetSuffixes;
+
+    /// A new ActionProf object of the CLI
+    ActionProfile NewProfile(const std::string& name, bool selector)
+    {
+        profileRefs.push_back(0);
+        return {name, selector, {}, static_cast<int>(profileRefs.size()) - 1};
+    }
 
     /// Fill \p suffixes from the full names: the CLI accepts every suffix of
     /// dot-separated parts that only one resource of the kind has
@@ -892,7 +930,8 @@ P4FlowTableLoader::Program::Read(const std::string& json, Cli cli)
             {
                 return;
             }
-            profiles[p["name"].asString()] = {p["name"].asString(), p.isMember("selector"), {}};
+            profiles[p["name"].asString()] =
+                NewProfile(p["name"].asString(), p.isMember("selector"));
         }
         if (!has(pipeline, {"tables"}))
         {
@@ -940,7 +979,7 @@ P4FlowTableLoader::Program::Read(const std::string& json, Cli cli)
                 {
                     std::string name = t["act_prof_name"].asString();
                     profile = &profiles[name];
-                    *profile = {name, t.isMember("selector"), {}};
+                    *profile = NewProfile(name, t.isMember("selector"));
                 }
                 if (!profile)
                 {
@@ -948,6 +987,9 @@ P4FlowTableLoader::Program::Read(const std::string& json, Cli cli)
                     return;
                 }
                 profile->actions.insert(table.actions.begin(), table.actions.end());
+                profileRefs[profile->serial]++;
+                table.profile = profile->name;
+                table.profileSerial = profile->serial;
             }
             for (const Json::Value& k : t["key"])
             {
@@ -1043,6 +1085,13 @@ P4FlowTableLoader::Program::Read(const std::string& json, Cli cli)
         {
             return;
         }
+        // A name that is no string never matches a name in a command
+        const Json::Value& algo = c["algo"];
+        if (c["name"].isString() && algo.isString() &&
+            (algo.asString() == "crc16_custom" || algo.asString() == "crc32_custom"))
+        {
+            crcCalcs[c["name"].asString()] = algo.asString() == "crc16_custom" ? 16 : 32;
+        }
     }
     for (const Json::Value& v : list(root, "parse_vsets"))
     {
@@ -1050,6 +1099,8 @@ P4FlowTableLoader::Program::Read(const std::string& json, Cli cli)
         {
             return;
         }
+        const Json::Value& width = v["compressed_bitwidth"];
+        parseVsets[v["name"].asString()] = width.isInt() ? width.asInt() : -1;
     }
     if (cli == Cli::PSA_SWITCH)
     {
@@ -1103,6 +1154,7 @@ P4FlowTableLoader::Program::Read(const std::string& json, Cli cli)
     build(actions, &actionSuffixes);
     build(meters, &meterSuffixes);
     build(counters, &counterSuffixes);
+    build(parseVsets, &parseVsetSuffixes);
     names.assign(registers.begin(), registers.end());
     BuildSuffixes(names, &registerSuffixes);
 }
@@ -1159,6 +1211,29 @@ struct P4FlowTableLoader::Command
         TABLE_COUNTER_WRITE,
         COUNTER_RESET,
         TABLE_COUNTER_RESET,
+        RESET_STATE,
+        PVS_ADD,
+        PVS_REMOVE,
+        PVS_CLEAR,
+        CRC16_PARAMETERS,
+        CRC32_PARAMETERS,
+        // The commands that only read and print: the CLI's output is not kept,
+        // only its errors, so the loader makes the calls that can fail
+        NONE, //!< nothing that can fail: the CLI only prints
+        TABLE_NUM_ENTRIES,
+        TABLE_DUMP,
+        TABLE_GET_ENTRY,
+        TABLE_GET_ENTRY_FROM_KEY,
+        ACT_PROF_GET_MEMBER,
+        ACT_PROF_GET_GROUP,
+        COUNTER_READ,
+        TABLE_COUNTER_READ,
+        REGISTER_READ,
+        REGISTER_READ_ALL,
+        METER_GET_RATES,
+        TABLE_METER_GET_RATES,
+        MIRRORING_GET,
+        PVS_GET,
     };
 
     Line line;                          //!< its line
@@ -1167,7 +1242,8 @@ struct P4FlowTableLoader::Command
     std::string name;                   //!< the table, action profile, meter, counter or register
     std::string action;                 //!< the action
     std::vector<bm::MatchKeyParam> key; //!< the match key
-    std::vector<std::string> data;      //!< the action data, a byte string per parameter
+    std::vector<std::string> data;      //!< the action data, a byte string per parameter;
+                                        //!< pvs_add, pvs_remove: the value
     std::vector<int64_t> numbers;       //!< the numbers that the Thrift call carries
     std::string ports;                  //!< mc_*: the port map, as the CLI sends it
     std::string lags;                   //!< mc_node_create, mc_node_update: the LAG map
@@ -1354,6 +1430,17 @@ class LineParser
     Status ActProfCreateGroup();
     Status ActProfDeleteGroup();
     Status ActProfGroupMember(bool add);
+
+    Status ActProfAddToGroup()
+    {
+        return ActProfGroupMember(true);
+    }
+
+    Status ActProfRemoveFromGroup()
+    {
+        return ActProfGroupMember(false);
+    }
+
     Status IndirectAdd(bool ws);
     Status IndirectDelete();
     Status IndirectSetDefault(bool ws);
@@ -1375,6 +1462,33 @@ class LineParser
     Status RegisterReset();
     Status CounterWrite();
     Status CounterReset();
+    Status ResetState();
+    Status ParseVset(Op op);
+    Status SetCrcParameters(int width);
+    Status Deprecated(Status (LineParser::*substitute)(), bool selector, bool strict);
+
+    // Commands that only read and print
+    Status NoArguments();
+    Status TableInfo();
+    Status TableNumEntries();
+    Status TableDump();
+    Status TableDumpEntry();
+    Status TableDumpEntryFromKey();
+    Status ActProfDump();
+    Status ActProfDumpMember();
+    Status ActProfDumpGroup();
+    Status CounterRead();
+    Status RegisterRead();
+    Status MeterGetRates();
+    Status MirroringGet();
+    Status SwitchTime();
+
+    /// Only print, nothing that can fail
+    Status Prints()
+    {
+        m_command->op = Op::NONE;
+        return Status::OK;
+    }
 
     const Program& m_program;                  //!< the P4 program
     const P4FlowTableLoader::Target& m_target; //!< the switch
@@ -1415,7 +1529,112 @@ LineParser::Parse(const std::string& text, std::string* name, std::string* why)
         }
     }
 
-    static const std::map<std::string, Status (LineParser::*)()> commands = {
+    // cmd.Cmd: "?" and "!" stand for help and shell
+    if (!line.empty() && (line[0] == '?' || line[0] == '!'))
+    {
+        *why = "only the CLI runs help and shell commands";
+        return Status::UNSUPPORTED;
+    }
+    // cmd.Cmd.default(): the CLI has no do_<command>
+    static const std::set<std::string> runtimeCommands = {
+        // runtime_CLI.py (RuntimeAPI), and help of cmd.Cmd
+        "act_prof_add_member_to_group",
+        "act_prof_create_group",
+        "act_prof_create_member",
+        "act_prof_delete_group",
+        "act_prof_delete_member",
+        "act_prof_dump",
+        "act_prof_dump_group",
+        "act_prof_dump_member",
+        "act_prof_modify_member",
+        "act_prof_remove_member_from_group",
+        "counter_read",
+        "counter_reset",
+        "counter_write",
+        "EOF",
+        "greet",
+        "help",
+        "load_new_config_file",
+        "mc_dump",
+        "mc_mgrp_create",
+        "mc_mgrp_destroy",
+        "mc_node_associate",
+        "mc_node_create",
+        "mc_node_destroy",
+        "mc_node_dissociate",
+        "mc_node_update",
+        "mc_set_lag_membership",
+        "meter_array_set_rates",
+        "meter_get_rates",
+        "meter_set_rates",
+        "port_add",
+        "port_remove",
+        "pvs_add",
+        "pvs_clear",
+        "pvs_get",
+        "pvs_remove",
+        "register_read",
+        "register_reset",
+        "register_write",
+        "reset_state",
+        "serialize_state",
+        "set_crc16_parameters",
+        "set_crc32_parameters",
+        "set_toeplitz_hash_key",
+        "shell",
+        "show_actions",
+        "show_ports",
+        "show_pvs",
+        "show_tables",
+        "swap_configs",
+        "switch_info",
+        "table_add",
+        "table_clear",
+        "table_delete",
+        "table_dump",
+        "table_dump_entry",
+        "table_dump_entry_from_key",
+        "table_dump_group",
+        "table_dump_member",
+        "table_indirect_add",
+        "table_indirect_add_member_to_group",
+        "table_indirect_add_with_group",
+        "table_indirect_create_group",
+        "table_indirect_create_member",
+        "table_indirect_delete",
+        "table_indirect_delete_group",
+        "table_indirect_delete_member",
+        "table_indirect_modify_member",
+        "table_indirect_remove_member_from_group",
+        "table_indirect_reset_default",
+        "table_indirect_set_default",
+        "table_indirect_set_default_with_group",
+        "table_info",
+        "table_modify",
+        "table_num_entries",
+        "table_reset_default",
+        "table_set_default",
+        "table_set_timeout",
+        "table_show_actions",
+        "write_config_to_file",
+    };
+    // sswitch_CLI.py and pswitch_CLI.py add these; bm_CLI does not have them
+    static const std::set<std::string> serviceCommands = {"get_time_elapsed",
+                                                          "get_time_since_epoch",
+                                                          "mirroring_add",
+                                                          "mirroring_add_mc",
+                                                          "mirroring_delete",
+                                                          "mirroring_get",
+                                                          "set_queue_depth",
+                                                          "set_queue_rate"};
+    if (runtimeCommands.count(cmd) == 0 &&
+        (m_target.cli == P4FlowTableLoader::Cli::BM || serviceCommands.count(cmd) == 0))
+    {
+        return Fail("*** Unknown syntax: " + line);
+    }
+
+    using Handler = std::function<Status(LineParser&)>;
+    static const std::map<std::string, Handler> commands = {
         {"table_add", &LineParser::TableAdd},
         {"table_set_default", &LineParser::TableSetDefault},
         {"table_set_timeout", &LineParser::TableSetTimeout},
@@ -1445,33 +1664,75 @@ LineParser::Parse(const std::string& text, std::string* name, std::string* why)
         {"register_reset", &LineParser::RegisterReset},
         {"counter_write", &LineParser::CounterWrite},
         {"counter_reset", &LineParser::CounterReset},
+        {"act_prof_add_member_to_group", [](LineParser& p) { return p.ActProfGroupMember(true); }},
+        {"act_prof_remove_member_from_group",
+         [](LineParser& p) { return p.ActProfGroupMember(false); }},
+        {"table_indirect_add", [](LineParser& p) { return p.IndirectAdd(false); }},
+        {"table_indirect_add_with_group", [](LineParser& p) { return p.IndirectAdd(true); }},
+        {"table_indirect_set_default", [](LineParser& p) { return p.IndirectSetDefault(false); }},
+        {"table_indirect_set_default_with_group",
+         [](LineParser& p) { return p.IndirectSetDefault(true); }},
+        {"mirroring_add", [](LineParser& p) { return p.MirroringAdd(false); }},
+        {"mirroring_add_mc", [](LineParser& p) { return p.MirroringAdd(true); }},
+        {"set_queue_depth", [](LineParser& p) { return p.SetQueue(false); }},
+        {"set_queue_rate", [](LineParser& p) { return p.SetQueue(true); }},
+        {"reset_state", &LineParser::ResetState},
+        {"pvs_add", [](LineParser& p) { return p.ParseVset(Op::PVS_ADD); }},
+        {"pvs_remove", [](LineParser& p) { return p.ParseVset(Op::PVS_REMOVE); }},
+        {"pvs_get", [](LineParser& p) { return p.ParseVset(Op::PVS_GET); }},
+        {"pvs_clear", [](LineParser& p) { return p.ParseVset(Op::PVS_CLEAR); }},
+        {"set_crc16_parameters", [](LineParser& p) { return p.SetCrcParameters(16); }},
+        {"set_crc32_parameters", [](LineParser& p) { return p.SetCrcParameters(32); }},
+        // The deprecated forms with a table instead of its action profile
+        {"table_indirect_create_member",
+         [](LineParser& p) { return p.Deprecated(&LineParser::ActProfCreateMember, false, true); }},
+        {"table_indirect_delete_member",
+         [](LineParser& p) { return p.Deprecated(&LineParser::ActProfDeleteMember, false, true); }},
+        {"table_indirect_modify_member",
+         [](LineParser& p) { return p.Deprecated(&LineParser::ActProfModifyMember, false, true); }},
+        {"table_indirect_create_group",
+         [](LineParser& p) { return p.Deprecated(&LineParser::ActProfCreateGroup, true, true); }},
+        {"table_indirect_delete_group",
+         [](LineParser& p) { return p.Deprecated(&LineParser::ActProfDeleteGroup, true, true); }},
+        {"table_indirect_add_member_to_group",
+         [](LineParser& p) { return p.Deprecated(&LineParser::ActProfAddToGroup, true, true); }},
+        {"table_indirect_remove_member_from_group",
+         [](LineParser& p) {
+             return p.Deprecated(&LineParser::ActProfRemoveFromGroup, true, true);
+         }},
+        {"table_dump_member",
+         [](LineParser& p) { return p.Deprecated(&LineParser::ActProfDumpMember, false, false); }},
+        {"table_dump_group",
+         [](LineParser& p) { return p.Deprecated(&LineParser::ActProfDumpGroup, false, false); }},
+        // Commands that only read and print
+        {"greet", &LineParser::Prints},
+        {"show_tables", &LineParser::NoArguments},
+        {"show_actions", &LineParser::NoArguments},
+        {"show_pvs", &LineParser::NoArguments},
+        {"show_ports", &LineParser::NoArguments},
+        {"switch_info", &LineParser::NoArguments},
+        {"table_show_actions", &LineParser::TableInfo},
+        {"table_info", &LineParser::TableInfo},
+        {"table_num_entries", &LineParser::TableNumEntries},
+        {"table_dump", &LineParser::TableDump},
+        {"table_dump_entry", &LineParser::TableDumpEntry},
+        {"table_dump_entry_from_key", &LineParser::TableDumpEntryFromKey},
+        {"act_prof_dump", &LineParser::ActProfDump},
+        {"act_prof_dump_member", &LineParser::ActProfDumpMember},
+        {"act_prof_dump_group", &LineParser::ActProfDumpGroup},
+        {"counter_read", &LineParser::CounterRead},
+        {"register_read", &LineParser::RegisterRead},
+        {"meter_get_rates", &LineParser::MeterGetRates},
+        {"mirroring_get", &LineParser::MirroringGet},
+        {"get_time_elapsed", &LineParser::SwitchTime},
+        {"get_time_since_epoch", &LineParser::SwitchTime},
     };
     Status status = Status::UNSUPPORTED;
     m_why = "it is not supported in the process";
     auto it = commands.find(cmd);
     if (it != commands.end())
     {
-        status = (this->*(it->second))();
-    }
-    else if (cmd == "act_prof_add_member_to_group" || cmd == "act_prof_remove_member_from_group")
-    {
-        status = ActProfGroupMember(cmd == "act_prof_add_member_to_group");
-    }
-    else if (cmd == "table_indirect_add" || cmd == "table_indirect_add_with_group")
-    {
-        status = IndirectAdd(cmd == "table_indirect_add_with_group");
-    }
-    else if (cmd == "table_indirect_set_default" || cmd == "table_indirect_set_default_with_group")
-    {
-        status = IndirectSetDefault(cmd == "table_indirect_set_default_with_group");
-    }
-    else if (cmd == "mirroring_add" || cmd == "mirroring_add_mc")
-    {
-        status = MirroringAdd(cmd == "mirroring_add_mc");
-    }
-    else if (cmd == "set_queue_depth" || cmd == "set_queue_rate")
-    {
-        status = SetQueue(cmd == "set_queue_rate");
+        status = it->second(*this);
     }
     if (status == Status::UNSUPPORTED)
     {
@@ -2711,6 +2972,491 @@ LineParser::CounterWrite()
     return Status::OK;
 }
 
+Status
+LineParser::ResetState()
+{
+    if (!Exactly(0))
+    {
+        return Status::ERROR;
+    }
+    m_command->op = Op::RESET_STATE;
+    return Status::OK;
+}
+
+/// pvs_add, pvs_remove (with parse_pvs_value()), pvs_get, pvs_clear
+Status
+LineParser::ParseVset(Op op)
+{
+    const bool hasValue = (op == Op::PVS_ADD || op == Op::PVS_REMOVE);
+    if (!Exactly(hasValue ? 2 : 1))
+    {
+        return Status::ERROR;
+    }
+    std::string full = Program::Lookup(m_program.parseVsetSuffixes, m_args[0]);
+    if (full.empty())
+    {
+        return Error("Invalid parser value set name (" + m_args[0] + ")");
+    }
+    // The CLI sends the name as the line gives it, not the full name
+    m_command->op = op;
+    m_command->name = m_args[0];
+    if (!hasValue)
+    {
+        return Status::OK;
+    }
+    PyInteger v;
+    if (!ParsePyInt(m_args[1], 0, &v))
+    {
+        return Error("Invalid input, could not cast to integer, try in hex with 0x prefix");
+    }
+    const int width = m_program.parseVsets.at(full);
+    if (width < 0)
+    {
+        return Unsupported("the parser value set has no integer width (the CLI ends)");
+    }
+    // input_ > (1 << bitwidth) - 1: more bits than the width
+    size_t bits = 0;
+    if (!v.negative && !v.magnitude.empty())
+    {
+        bits = (v.magnitude.size() - 1) * 8;
+        for (unsigned top = v.magnitude.back(); top != 0; top >>= 1)
+        {
+            bits++;
+        }
+    }
+    if (bits > static_cast<size_t>(width))
+    {
+        return Error("Input is too large, it should fit within " + std::to_string(width) + " bits");
+    }
+    // int_to_bytes(input_, (bitwidth + 7) / 8): the value in (bitwidth + 7) / 8
+    // bytes, zeros if it is below zero. Python 3 divides as floats there, so
+    // BMv2 1.15.8's CLI sends a byte more unless the width is 8n+1, and BMv2
+    // stops on an assertion (ParseVSetCommon::add()); the loader sends the
+    // bytes that BMv2 expects.
+    const size_t n = v.negative ? 0 : v.magnitude.size();
+    std::string bytes(static_cast<size_t>((width + 7) / 8) - n, '\0');
+    for (size_t i = n; i-- > 0;)
+    {
+        bytes.push_back(static_cast<char>(v.magnitude[i]));
+    }
+    m_command->data = {bytes};
+    return Status::OK;
+}
+
+/// set_crc16_parameters, set_crc32_parameters (set_crc_parameters_common())
+Status
+LineParser::SetCrcParameters(int width)
+{
+    if (!Exactly(6))
+    {
+        return Status::ERROR;
+    }
+    // The name exactly, no suffix
+    auto it = m_program.crcCalcs.find(m_args[0]);
+    if (it == m_program.crcCalcs.end() || it->second != width)
+    {
+        return Error("Invalid crc" + std::to_string(width) + "_custom name (" + m_args[0] + ")");
+    }
+    // hex_to_i16() and hex_to_i32(): int(h, 0), at most 0xffff (0xffffffff),
+    // the upper half as negative numbers; a number below the Thrift type's
+    // range ends the CLI only at the call
+    const int64_t max = (int64_t{1} << width) - 1;
+    bool fits = true;
+    for (size_t i = 1; i <= 3; i++)
+    {
+        PyInteger v;
+        if (!ParsePyInt(m_args[i], 0, &v))
+        {
+            return Unsupported("the value " + m_args[i] + " ends the CLI");
+        }
+        int64_t x = 0;
+        const bool inInt64 = FitsThrift(v, 64, &x);
+        if ((inInt64 && x > max) || (!inInt64 && !v.negative))
+        {
+            return Error("Integer cannot fit within " + std::to_string(width) + " bits");
+        }
+        if (!inInt64 || x < -(max / 2) - 1)
+        {
+            fits = false;
+            x = 0;
+        }
+        else if (x > max / 2)
+        {
+            x -= max + 1;
+        }
+        m_command->numbers.push_back(x);
+    }
+    for (size_t i = 4; i <= 5; i++)
+    {
+        // parse_bool()
+        const std::string& text = m_args[i];
+        PyInteger v;
+        bool value = false;
+        if (text == "true" || text == "True")
+        {
+            value = true;
+        }
+        else if (text == "false" || text == "False")
+        {
+            value = false;
+        }
+        else if (ParsePyInt(text, 0, &v))
+        {
+            value = !v.magnitude.empty();
+        }
+        else
+        {
+            return Error("Invalid bool parameter");
+        }
+        m_command->numbers.push_back(value ? 1 : 0);
+    }
+    if (!fits)
+    {
+        return Unsupported("a value does not fit the CLI's Thrift call");
+    }
+    m_command->op = (width == 16) ? Op::CRC16_PARAMETERS : Op::CRC32_PARAMETERS;
+    m_command->name = m_args[0];
+    return Status::OK;
+}
+
+/// deprecated_act_prof(): \p substitute on the action profile of an indirect
+/// table, which the line names. \p selector: the table must have a selector;
+/// \p strict: not for an action profile of more tables.
+Status
+LineParser::Deprecated(Status (LineParser::*substitute)(), bool selector, bool strict)
+{
+    if (!AtLeast(1))
+    {
+        return Status::ERROR;
+    }
+    const Program::Table* table = GetTable(m_args[0]);
+    if (!table)
+    {
+        return Status::ERROR;
+    }
+    Status s = CheckIndirect(*table, selector);
+    if (s != Status::OK)
+    {
+        return s;
+    }
+    if (strict && m_program.profileRefs.at(table->profileSerial) > 1)
+    {
+        return Error("Legacy command does not work with shared action profiles");
+    }
+    // The substitute looks the action profile up by its name
+    m_args[0] = table->profile;
+    return (this->*substitute)();
+}
+
+/// show_tables, show_actions, show_pvs, show_ports, switch_info
+Status
+LineParser::NoArguments()
+{
+    return Exactly(0) ? Prints() : Status::ERROR;
+}
+
+/// table_info, table_show_actions
+Status
+LineParser::TableInfo()
+{
+    if (!Exactly(1) || !GetTable(m_args[0]))
+    {
+        return Status::ERROR;
+    }
+    return Prints();
+}
+
+Status
+LineParser::TableNumEntries()
+{
+    if (!Exactly(1))
+    {
+        return Status::ERROR;
+    }
+    const Program::Table* table = GetTable(m_args[0]);
+    if (!table)
+    {
+        return Status::ERROR;
+    }
+    m_command->op = Op::TABLE_NUM_ENTRIES;
+    m_command->name = table->name;
+    return Status::OK;
+}
+
+/// table_dump: of its calls, only the one for the default entry can fail
+Status
+LineParser::TableDump()
+{
+    if (!Exactly(1))
+    {
+        return Status::ERROR;
+    }
+    const Program::Table* table = GetTable(m_args[0]);
+    if (!table)
+    {
+        return Status::ERROR;
+    }
+    m_command->op = Op::TABLE_DUMP;
+    m_command->name = table->name;
+    return Status::OK;
+}
+
+Status
+LineParser::TableDumpEntry()
+{
+    if (!Exactly(2))
+    {
+        return Status::ERROR;
+    }
+    const Program::Table* table = GetTable(m_args[0]);
+    if (!table)
+    {
+        return Status::ERROR;
+    }
+    Status s = Int(m_args[1], 32, "Bad format for entry handle");
+    if (s == Status::OK)
+    {
+        m_command->op = Op::TABLE_GET_ENTRY;
+        m_command->name = table->name;
+    }
+    return s;
+}
+
+Status
+LineParser::TableDumpEntryFromKey()
+{
+    if (!AtLeast(1))
+    {
+        return Status::ERROR;
+    }
+    const std::string tableName = m_args[0];
+    const Program::Table* table = GetTable(tableName);
+    if (!table)
+    {
+        return Status::ERROR;
+    }
+    int64_t priority = 0;
+    if (table->type == Program::MatchType::TERNARY || table->type == Program::MatchType::RANGE)
+    {
+        // The last argument, even if it is the table's name
+        std::string last = m_args.back();
+        m_args.pop_back();
+        Status s = ThriftInt(last, 32, &priority);
+        if (s == Status::ERROR)
+        {
+            return Error("Table is ternary, but could not extract a valid priority from args");
+        }
+        if (s == Status::UNSUPPORTED)
+        {
+            return Unsupported("the priority " + last + " does not fit the CLI's Thrift call");
+        }
+    }
+    const size_t keyFields = m_args.empty() ? 0 : m_args.size() - 1;
+    if (keyFields != table->key.size())
+    {
+        return Error("Table " + tableName + " needs " + Str(table->key.size()) + " key fields");
+    }
+    if (table->key.empty())
+    {
+        // BMv2 returns the default entry, which the CLI cannot print
+        return Unsupported("the CLI ends at the entry of a keyless table");
+    }
+    Status s = ParseMatchKey(*table, 1);
+    if (s == Status::OK)
+    {
+        m_command->op = Op::TABLE_GET_ENTRY_FROM_KEY;
+        m_command->name = table->name;
+        m_command->numbers = {priority};
+    }
+    return s;
+}
+
+/// act_prof_dump: its calls cannot fail
+Status
+LineParser::ActProfDump()
+{
+    if (!Exactly(1) || !GetProfile(m_args[0]))
+    {
+        return Status::ERROR;
+    }
+    return Prints();
+}
+
+Status
+LineParser::ActProfDumpMember()
+{
+    if (!Exactly(2))
+    {
+        return Status::ERROR;
+    }
+    const Program::ActionProfile* profile = GetProfile(m_args[0]);
+    if (!profile)
+    {
+        return Status::ERROR;
+    }
+    Status s = Int(m_args[1], 32, "Bad format for member handle");
+    if (s == Status::OK)
+    {
+        m_command->op = Op::ACT_PROF_GET_MEMBER;
+        m_command->name = profile->name;
+    }
+    return s;
+}
+
+Status
+LineParser::ActProfDumpGroup()
+{
+    if (!Exactly(2))
+    {
+        return Status::ERROR;
+    }
+    const Program::ActionProfile* profile = GetProfile(m_args[0]);
+    if (!profile)
+    {
+        return Status::ERROR;
+    }
+    Status s = Int(m_args[1], 32, "Bad format for group handle");
+    if (s == Status::OK)
+    {
+        m_command->op = Op::ACT_PROF_GET_GROUP;
+        m_command->name = profile->name;
+    }
+    return s;
+}
+
+Status
+LineParser::CounterRead()
+{
+    if (!Exactly(2))
+    {
+        return Status::ERROR;
+    }
+    std::string full = Program::Lookup(m_program.counterSuffixes, m_args[0]);
+    if (full.empty())
+    {
+        return Error("Invalid counter name (" + m_args[0] + ")");
+    }
+    const Program::Counter& counter = m_program.counters.at(full);
+    PyInteger index;
+    if (!ParsePyInt(m_args[1], 10, &index))
+    {
+        return Error("Bad format for index");
+    }
+    int64_t value = 0;
+    if (!FitsThrift(index, 32, &value))
+    {
+        return Unsupported("the index " + m_args[1] + " does not fit the CLI's Thrift call");
+    }
+    // A direct counter goes by its table and the entry handle
+    m_command->op = counter.direct ? Op::TABLE_COUNTER_READ : Op::COUNTER_READ;
+    m_command->name = counter.direct ? counter.table : counter.name;
+    m_command->numbers = {value};
+    return Status::OK;
+}
+
+/// register_read <name> [<index>]: without an index, the whole array
+Status
+LineParser::RegisterRead()
+{
+    if (!AtLeast(1))
+    {
+        return Status::ERROR;
+    }
+    std::string full = Program::Lookup(m_program.registerSuffixes, m_args[0]);
+    if (full.empty())
+    {
+        return Error("Invalid register name (" + m_args[0] + ")");
+    }
+    m_command->name = full;
+    if (m_args.size() == 1)
+    {
+        m_command->op = Op::REGISTER_READ_ALL;
+        return Status::OK;
+    }
+    if (!Exactly(2))
+    {
+        return Status::ERROR;
+    }
+    PyInteger index;
+    if (!ParsePyInt(m_args[1], 10, &index))
+    {
+        return Error("Bad format for index");
+    }
+    int64_t value = 0;
+    if (!FitsThrift(index, 32, &value))
+    {
+        return Unsupported("the index " + m_args[1] + " does not fit the CLI's Thrift call");
+    }
+    m_command->op = Op::REGISTER_READ;
+    m_command->numbers = {value};
+    return Status::OK;
+}
+
+Status
+LineParser::MeterGetRates()
+{
+    if (!Exactly(2))
+    {
+        return Status::ERROR;
+    }
+    std::string full = Program::Lookup(m_program.meterSuffixes, m_args[0]);
+    if (full.empty())
+    {
+        return Error("Invalid meter name (" + m_args[0] + ")");
+    }
+    const Program::Meter& meter = m_program.meters.at(full);
+    PyInteger index;
+    if (!ParsePyInt(m_args[1], 10, &index))
+    {
+        return Error("Bad format for index");
+    }
+    if (meter.direct && !meter.binding)
+    {
+        return Unsupported("the direct meter has no table");
+    }
+    int64_t value = 0;
+    if (!FitsThrift(index, 32, &value))
+    {
+        return Unsupported("the index " + m_args[1] + " does not fit the CLI's Thrift call");
+    }
+    m_command->op = meter.direct ? Op::TABLE_METER_GET_RATES : Op::METER_GET_RATES;
+    m_command->name = meter.direct ? meter.table : meter.name;
+    m_command->numbers = {value};
+    return Status::OK;
+}
+
+Status
+LineParser::MirroringGet()
+{
+    // psa_switch_CLI stops at a session that does not exist, as at any failed
+    // mirroring command, and the loader cannot know the sessions in advance
+    if (!m_target.service || m_target.cli != P4FlowTableLoader::Cli::SIMPLE_SWITCH)
+    {
+        return Unsupported("only simple_switch_CLI runs it on this switch");
+    }
+    if (!Exactly(1))
+    {
+        return Status::ERROR;
+    }
+    Status s = ParseInt(m_args[0], "mirror_id", 32);
+    if (s == Status::OK)
+    {
+        m_command->op = Op::MIRRORING_GET;
+    }
+    return s;
+}
+
+/// get_time_elapsed, get_time_since_epoch: they take no arguments and ignore any
+Status
+LineParser::SwitchTime()
+{
+    if (!m_target.service)
+    {
+        return Unsupported("this switch has no Thrift service for it");
+    }
+    return Prints();
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -3217,6 +3963,196 @@ P4FlowTableLoader::Apply(P4SwitchCore& core, const Report& report) const
             if (rc != bm::MatchErrorCode::SUCCESS)
             {
                 fail(c, TableError(rc));
+            }
+            break;
+        }
+        case Op::RESET_STATE:
+            // P4SwitchCore's, as the Thrift handler calls it
+            sw.reset_state();
+            break;
+        case Op::PVS_ADD:
+        case Op::PVS_REMOVE: {
+            const std::string& value = c.data.at(0);
+            bm::ByteContainer bytes(value.data(), value.size());
+            auto rc = (c.op == Op::PVS_ADD) ? sw.parse_vset_add(0, c.name, bytes)
+                                            : sw.parse_vset_remove(0, c.name, bytes);
+            if (rc != bm::ParseVSet::ErrorCode::SUCCESS)
+            {
+                fail(c, ParseVSetError(rc));
+            }
+            break;
+        }
+        case Op::PVS_GET:
+        case Op::PVS_CLEAR: {
+            std::vector<bm::ByteContainer> values;
+            auto rc = (c.op == Op::PVS_GET) ? sw.parse_vset_get(0, c.name, &values)
+                                            : sw.parse_vset_clear(0, c.name);
+            if (rc != bm::ParseVSet::ErrorCode::SUCCESS)
+            {
+                fail(c, ParseVSetError(rc));
+            }
+            break;
+        }
+        case Op::CRC16_PARAMETERS:
+        case Op::CRC32_PARAMETERS: {
+            // The handlers cast the i16 (i32) of the call to the unsigned type
+            auto config = [&c](auto* crc) {
+                using T = std::remove_reference_t<decltype(crc->polynomial)>;
+                using Signed = std::make_signed_t<T>;
+                crc->polynomial = static_cast<T>(static_cast<Signed>(c.numbers[0]));
+                crc->initial_remainder = static_cast<T>(static_cast<Signed>(c.numbers[1]));
+                crc->final_xor_value = static_cast<T>(static_cast<Signed>(c.numbers[2]));
+                crc->data_reflected = c.numbers[3] != 0;
+                crc->remainder_reflected = c.numbers[4] != 0;
+            };
+            bm::CustomCrcErrorCode rc;
+            if (c.op == Op::CRC16_PARAMETERS)
+            {
+                bm::CustomCrcMgr<uint16_t>::crc_config_t crc{};
+                config(&crc);
+                rc = sw.set_crc16_custom_parameters(0, c.name, crc);
+            }
+            else
+            {
+                bm::CustomCrcMgr<uint32_t>::crc_config_t crc{};
+                config(&crc);
+                rc = sw.set_crc32_custom_parameters(0, c.name, crc);
+            }
+            if (rc != bm::CustomCrcErrorCode::SUCCESS)
+            {
+                fail(c, CrcError(static_cast<int>(rc)));
+            }
+            break;
+        }
+        case Op::NONE:
+            break;
+        case Op::TABLE_NUM_ENTRIES: {
+            size_t entries = 0;
+            table(c, sw.mt_get_num_entries(0, c.name, &entries));
+            break;
+        }
+        case Op::TABLE_DUMP: {
+            // bm_mt_get_default_entry(): no default entry is no error
+            bm::MatchErrorCode rc = bm::MatchErrorCode::SUCCESS;
+            switch (sw.mt_get_type(0, c.name))
+            {
+            case bm::MatchTableType::NONE:
+                break;
+            case bm::MatchTableType::SIMPLE: {
+                bm::MatchTable::Entry e;
+                rc = sw.mt_get_default_entry(0, c.name, &e);
+                break;
+            }
+            case bm::MatchTableType::INDIRECT: {
+                bm::MatchTableIndirect::Entry e;
+                rc = sw.mt_indirect_get_default_entry(0, c.name, &e);
+                break;
+            }
+            case bm::MatchTableType::INDIRECT_WS: {
+                bm::MatchTableIndirectWS::Entry e;
+                rc = sw.mt_indirect_ws_get_default_entry(0, c.name, &e);
+                break;
+            }
+            }
+            if (rc != bm::MatchErrorCode::NO_DEFAULT_ENTRY)
+            {
+                table(c, rc);
+            }
+            break;
+        }
+        case Op::TABLE_GET_ENTRY:
+        case Op::TABLE_GET_ENTRY_FROM_KEY: {
+            // bm_mt_get_entry(), bm_mt_get_entry_from_key()
+            const bool key = (c.op == Op::TABLE_GET_ENTRY_FROM_KEY);
+            const int priority = key ? i32(c.numbers[0]) : 0;
+            bm::MatchErrorCode rc = bm::MatchErrorCode::SUCCESS;
+            switch (sw.mt_get_type(0, c.name))
+            {
+            case bm::MatchTableType::NONE:
+                break;
+            case bm::MatchTableType::SIMPLE: {
+                bm::MatchTable::Entry e;
+                rc = key ? sw.mt_get_entry_from_key(0, c.name, c.key, &e, priority)
+                         : sw.mt_get_entry(0, c.name, entry(c.numbers[0]), &e);
+                break;
+            }
+            case bm::MatchTableType::INDIRECT: {
+                bm::MatchTableIndirect::Entry e;
+                rc = key ? sw.mt_indirect_get_entry_from_key(0, c.name, c.key, &e, priority)
+                         : sw.mt_indirect_get_entry(0, c.name, entry(c.numbers[0]), &e);
+                break;
+            }
+            case bm::MatchTableType::INDIRECT_WS: {
+                bm::MatchTableIndirectWS::Entry e;
+                rc = key ? sw.mt_indirect_ws_get_entry_from_key(0, c.name, c.key, &e, priority)
+                         : sw.mt_indirect_ws_get_entry(0, c.name, entry(c.numbers[0]), &e);
+                break;
+            }
+            }
+            table(c, rc);
+            break;
+        }
+        case Op::ACT_PROF_GET_MEMBER: {
+            bm::ActionProfile::Member m;
+            table(c, sw.mt_act_prof_get_member(0, c.name, member(c.numbers[0]), &m));
+            break;
+        }
+        case Op::ACT_PROF_GET_GROUP: {
+            bm::ActionProfile::Group g;
+            table(c, sw.mt_act_prof_get_group(0, c.name, group(c.numbers[0]), &g));
+            break;
+        }
+        case Op::COUNTER_READ: {
+            bm::MatchTableAbstract::counter_value_t bytes = 0;
+            bm::MatchTableAbstract::counter_value_t packets = 0;
+            auto rc = sw.read_counters(0, c.name, size(c.numbers[0]), &bytes, &packets);
+            if (rc != bm::Counter::CounterErrorCode::SUCCESS)
+            {
+                fail(c, CounterError(rc));
+            }
+            break;
+        }
+        case Op::TABLE_COUNTER_READ: {
+            bm::MatchTableAbstract::counter_value_t bytes = 0;
+            bm::MatchTableAbstract::counter_value_t packets = 0;
+            table(c, sw.mt_read_counters(0, c.name, entry(c.numbers[0]), &bytes, &packets));
+            break;
+        }
+        case Op::REGISTER_READ: {
+            bm::Data value;
+            auto rc = sw.register_read(0, c.name, size(c.numbers[0]), &value);
+            if (rc != bm::Register::RegisterErrorCode::SUCCESS)
+            {
+                fail(c, RegisterError(rc));
+            }
+            break;
+        }
+        case Op::REGISTER_READ_ALL:
+            // The handler takes an empty array for an unknown name
+            if (sw.register_read_all(0, c.name).empty())
+            {
+                fail(c, RegisterError(bm::Register::RegisterErrorCode::INVALID_REGISTER_NAME));
+            }
+            break;
+        case Op::METER_GET_RATES: {
+            std::vector<bm::Meter::rate_config_t> rates;
+            auto rc = sw.meter_get_rates(0, c.name, size(c.numbers[0]), &rates);
+            if (rc != bm::Meter::MeterErrorCode::SUCCESS)
+            {
+                fail(c, MeterError(rc));
+            }
+            break;
+        }
+        case Op::TABLE_METER_GET_RATES: {
+            std::vector<bm::Meter::rate_config_t> rates;
+            table(c, sw.mt_get_meter_rates(0, c.name, entry(c.numbers[0]), &rates));
+            break;
+        }
+        case Op::MIRRORING_GET: {
+            P4SwitchCore::MirroringSessionConfig session{};
+            if (!core.GetMirroringSession(i32(c.numbers[0]), &session))
+            {
+                fail(c, "Invalid mirroring operation (SESSION_NOT_FOUND)");
             }
             break;
         }

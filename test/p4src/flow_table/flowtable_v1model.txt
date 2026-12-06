@@ -339,3 +339,209 @@ table_indirect_delete t_selector 2
 table_indirect_reset_default t_lpm
 table_indirect_reset_default nosuch
 table_indirect_reset_default t_indirect
+
+# The deprecated forms with the table instead of its action profile; t_shared_a
+# and t_shared_b share an action profile, which only the dump commands accept
+table_indirect_create_member t_indirect forward 7
+table_indirect_create_member MyIngress.t_indirect drop
+table_indirect_create_member t_indirect mcast 1
+table_indirect_create_member t_indirect forward
+table_indirect_create_member t_lpm forward 1
+table_indirect_create_member t_shared_a forward 1
+table_indirect_create_member nosuch forward 1
+table_indirect_create_member
+table_indirect_modify_member t_indirect forward 2 => 8
+table_indirect_modify_member t_indirect drop 4 =>
+table_indirect_modify_member t_indirect forward 99 => 8
+table_indirect_modify_member t_indirect forward x => 8
+table_indirect_delete_member t_indirect 2
+table_indirect_delete_member t_indirect 2
+table_indirect_delete_member t_indirect x
+table_indirect_delete_member t_shared_b 0
+table_indirect_create_group t_selector
+table_indirect_create_group t_indirect
+table_indirect_create_group t_selector x
+table_indirect_add_member_to_group t_selector 1 1
+table_indirect_add_member_to_group t_selector 1 9
+table_indirect_add_member_to_group t_indirect 1 1
+table_indirect_remove_member_from_group t_selector 1 1
+table_indirect_remove_member_from_group t_selector 1 1
+table_indirect_remove_member_from_group t_selector x 1
+table_indirect_delete_group t_selector 0
+table_indirect_delete_group t_selector 99
+table_indirect_delete_group t_selector x
+act_prof_create_member shared forward 3
+act_prof_create_member MyIngress.shared noop
+table_indirect_add t_shared_a 0x0800 => 0
+table_indirect_add t_shared_b 6 => 1
+table_dump_member t_shared_a 0
+table_dump_member t_shared_b 9
+table_dump_member t_indirect 4
+table_dump_member t_selector 1
+table_dump_member t_lpm 0
+table_dump_member t_indirect x
+table_dump_member nosuch 0
+table_dump_member
+table_dump_group t_selector 1
+table_dump_group t_selector 9
+table_dump_group t_indirect 0
+table_dump_group t_lpm 0
+
+# Commands that only read and print: P4sim keeps only the errors of the CLI
+table_num_entries t_lpm
+table_num_entries MyIngress.t_indirect
+table_num_entries nosuch
+table_num_entries t_lpm x
+table_dump t_lpm
+table_dump t_indirect
+table_dump t_selector
+table_dump t_keyless
+table_dump nosuch
+table_dump
+table_dump_entry t_lpm 0
+table_dump_entry MyIngress.t_lpm 5
+table_dump_entry t_lpm 99
+table_dump_entry t_lpm -1
+table_dump_entry t_indirect 2
+table_dump_entry t_selector 0
+table_dump_entry t_selector 2
+table_dump_entry t_lpm x
+table_dump_entry t_lpm
+table_dump_entry nosuch 0
+table_dump_entry_from_key t_lpm 10.0.0.0/8
+table_dump_entry_from_key t_lpm 11.0.0.0/8
+table_dump_entry_from_key MyIngress.t_lpm 0x0a020000/24
+table_dump_entry_from_key t_lpm6 2001:db8::/32 0x86dd
+table_dump_entry_from_key t_exact 10.0.0.1 00:00:00:00:00:01 2001:db8::1 1 1 0x0102030405060708ff 0xabc 1
+table_dump_entry_from_key t_ternary 10.0.0.0&&&255.0.0.0 00:00:00:00:00:00&&&00:00:00:00:00:00 64&&&0xff 0x0800 10
+table_dump_entry_from_key t_ternary 10.0.0.0&&&255.0.0.0 00:00:00:00:00:00&&&00:00:00:00:00:00 64&&&0xff 0x0800 11
+table_dump_entry_from_key t_ternary 10.0.0.0&&&255.0.0.0 00:00:00:00:00:00&&&00:00:00:00:00:00 64&&&0xff 0x0800 x
+table_dump_entry_from_key t_ternary 10.0.0.0&&&255.0.0.0 0x0800 10
+table_dump_entry_from_key t_ternary
+table_dump_entry_from_key t_range 0->1023 6 1
+table_dump_entry_from_key t_range 0->1023 6
+table_dump_entry_from_key t_indirect 10.0.0.2&&&255.255.255.255 30
+table_dump_entry_from_key t_selector 00:00:00:00:00:01
+table_dump_entry_from_key t_selector 00:00:00:00:00:09
+table_dump_entry_from_key t_lpm 10.0.0.0
+table_dump_entry_from_key t_lpm 10.0.0.0/8 1
+table_dump_entry_from_key nosuch 1
+table_dump_entry_from_key
+act_prof_dump members
+act_prof_dump MyIngress.groups
+act_prof_dump nosuch
+act_prof_dump members x
+act_prof_dump_member members 4
+act_prof_dump_member members 0
+act_prof_dump_member groups 1
+act_prof_dump_member members x
+act_prof_dump_member nosuch 0
+act_prof_dump_member members
+act_prof_dump_group groups 1
+act_prof_dump_group MyIngress.groups 2
+act_prof_dump_group members 0
+act_prof_dump_group groups x
+act_prof_dump_group nosuch 0
+counter_read frames 1
+counter_read MyIngress.frames 2
+counter_read frames 99
+counter_read frames -1
+counter_read hits 0
+counter_read hits 99
+counter_read member_hits 2
+counter_read nosuch 0
+counter_read frames x
+counter_read frames
+register_read reg32 2
+register_read MyIngress.reg64 1
+register_read reg32
+register_read MyIngress.reg64
+register_read reg32 99
+register_read reg32 x
+register_read reg32 1 2
+register_read nosuch
+register_read
+meter_get_rates limiter 1
+meter_get_rates MyIngress.limiter 0
+meter_get_rates limiter 99
+meter_get_rates byte_limiter 0
+meter_get_rates policer 0
+meter_get_rates policer 99
+meter_get_rates limiter x
+meter_get_rates nosuch 0
+meter_get_rates limiter
+mirroring_get 5
+mirroring_get 6
+mirroring_get 8
+mirroring_get x
+mirroring_get
+get_time_elapsed
+get_time_since_epoch now
+show_tables
+show_actions
+show_pvs
+show_ports
+switch_info
+show_tables x
+switch_info x
+table_info t_lpm
+table_info nosuch
+table_info
+table_show_actions MyIngress.t_indirect
+table_show_actions t_lpm x
+greet
+greet anyone
+
+# Parser value sets: the CLI sends the name as the line gives it (BMv2 knows
+# only the full name). Of a value of 16 or 12 bits it sends a byte too many,
+# at which BMv2 stops, so only pvs_port (9 bits) gets values here (and in
+# FlowTableParserValueSetTestCase the others)
+pvs_add MyParser.pvs_port 0x1ff
+pvs_add MyParser.pvs_port 7
+pvs_add MyParser.pvs_port 0
+pvs_add MyParser.pvs_port -1
+pvs_add MyParser.pvs_port 0x200
+pvs_add MyParser.pvs_port x
+pvs_add MyParser.pvs_port 010
+pvs_add MyParser.pvs_type 0x10000
+pvs_add pvs_type 0x8100
+pvs_add pvs_port 1
+pvs_add nosuch 1
+pvs_add MyParser.pvs_port
+pvs_remove MyParser.pvs_port 7
+pvs_remove MyParser.pvs_port 7
+pvs_remove MyParser.pvs_vid 0x1000
+pvs_remove pvs_vid 1
+pvs_get MyParser.pvs_port
+pvs_get pvs_vid
+pvs_get nosuch
+pvs_get
+pvs_clear MyParser.pvs_vid
+pvs_clear pvs_vid
+pvs_clear MyParser.pvs_vid x
+pvs_clear MyParser.pvs_port
+pvs_add MyParser.pvs_port 0x1ff
+pvs_add MyParser.pvs_port 0x123
+
+# Custom CRCs: the calculation's name exactly; hex_to_i16() and hex_to_i32()
+set_crc16_parameters calc 0x8005 0x0000 0x0000 true true
+set_crc16_parameters calc 0x1021 0xffff 0xffff False 0
+set_crc16_parameters calc 4129 65535 -1 1 0x0
+set_crc16_parameters calc 0x10000 0 0 true true
+set_crc16_parameters calc 0x8005 0 0 yes true
+set_crc16_parameters calc 0x8005 0 0 true 2
+set_crc16_parameters calc_0 0x8005 0 0 true true
+set_crc16_parameters nosuch 0x8005 0 0 true true
+set_crc16_parameters calc 0x8005 0 0 true
+set_crc32_parameters calc_0 0x04c11db7 0xffffffff 0xffffffff true true
+set_crc32_parameters calc_0 0x1edc6f41 0 0x80000000 false False
+set_crc32_parameters calc_0 0x100000000 0 0 true true
+set_crc32_parameters calc 0x04c11db7 0 0 true true
+set_crc32_parameters MyIngress.calc_0 0x04c11db7 0 0 true true
+
+# Commands that the CLI does not know
+nosuch_command 1 2
+table_addd t_lpm forward 10.9.0.0/16 => 1
+Table_add t_lpm forward 10.9.0.0/16 => 1
+=> 1
+reset_state x

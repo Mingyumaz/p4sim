@@ -4,8 +4,12 @@
       "name" : "scalars_0",
       "id" : 0,
       "fields" : [
+        ["tmp", 48, false],
+        ["tmp_0", 48, false],
         ["metadata_t.l4port", 16, false],
-        ["metadata_t.color", 32, false]
+        ["metadata_t.color", 32, false],
+        ["metadata_t.h16", 16, false],
+        ["metadata_t.h32", 32, false]
       ]
     },
     {
@@ -179,6 +183,12 @@
               "next_state" : "parse_wide"
             },
             {
+              "type" : "parse_vset",
+              "value" : "MyParser.pvs_type",
+              "mask" : null,
+              "next_state" : "parse_wide"
+            },
+            {
               "type" : "default",
               "value" : null,
               "mask" : null,
@@ -208,13 +218,24 @@
           ],
           "transitions" : [
             {
+              "type" : "parse_vset",
+              "value" : "MyParser.pvs_port",
+              "mask" : null,
+              "next_state" : "parse_vid"
+            },
+            {
               "type" : "default",
               "value" : null,
               "mask" : null,
               "next_state" : null
             }
           ],
-          "transition_key" : []
+          "transition_key" : [
+            {
+              "type" : "field",
+              "value" : ["standard_metadata", "ingress_port"]
+            }
+          ]
         },
         {
           "name" : "parse_ipv6",
@@ -256,6 +277,45 @@
           ],
           "transitions" : [
             {
+              "type" : "parse_vset",
+              "value" : "MyParser.pvs_vid",
+              "mask" : null,
+              "next_state" : "parse_vid"
+            },
+            {
+              "type" : "default",
+              "value" : null,
+              "mask" : null,
+              "next_state" : null
+            }
+          ],
+          "transition_key" : [
+            {
+              "type" : "field",
+              "value" : ["wide", "vid"]
+            }
+          ]
+        },
+        {
+          "name" : "parse_vid",
+          "id" : 4,
+          "parser_ops" : [
+            {
+              "parameters" : [
+                {
+                  "type" : "field",
+                  "value" : ["scalars", "metadata_t.l4port"]
+                },
+                {
+                  "type" : "hexstr",
+                  "value" : "0x0001"
+                }
+              ],
+              "op" : "set"
+            }
+          ],
+          "transitions" : [
+            {
               "type" : "default",
               "value" : null,
               "mask" : null,
@@ -267,14 +327,33 @@
       ]
     }
   ],
-  "parse_vsets" : [],
+  "parse_vsets" : [
+    {
+      "name" : "MyParser.pvs_type",
+      "id" : 0,
+      "compressed_bitwidth" : 16,
+      "max_size" : 4
+    },
+    {
+      "name" : "MyParser.pvs_vid",
+      "id" : 1,
+      "compressed_bitwidth" : 12,
+      "max_size" : 4
+    },
+    {
+      "name" : "MyParser.pvs_port",
+      "id" : 2,
+      "compressed_bitwidth" : 9,
+      "max_size" : 4
+    }
+  ],
   "deparsers" : [
     {
       "name" : "deparser",
       "id" : 0,
       "source_info" : {
         "filename" : "flow_table_v1model.p4",
-        "line" : 254,
+        "line" : 289,
         "column" : 8,
         "source_fragment" : "MyDeparser"
       },
@@ -288,7 +367,7 @@
       "id" : 0,
       "source_info" : {
         "filename" : "flow_table_v1model.p4",
-        "line" : 96,
+        "line" : 115,
         "column" : 32,
         "source_fragment" : "limiter"
       },
@@ -302,7 +381,7 @@
       "id" : 1,
       "source_info" : {
         "filename" : "flow_table_v1model.p4",
-        "line" : 97,
+        "line" : 116,
         "column" : 30,
         "source_fragment" : "byte_limiter"
       },
@@ -316,7 +395,7 @@
       "id" : 2,
       "source_info" : {
         "filename" : "flow_table_v1model.p4",
-        "line" : 101,
+        "line" : 120,
         "column" : 45,
         "source_fragment" : "policer"
       },
@@ -334,7 +413,7 @@
       "id" : 0,
       "source_info" : {
         "filename" : "flow_table_v1model.p4",
-        "line" : 95,
+        "line" : 114,
         "column" : 46,
         "source_fragment" : "frames"
       },
@@ -348,7 +427,7 @@
       "binding" : "MyIngress.t_counted",
       "source_info" : {
         "filename" : "flow_table_v1model.p4",
-        "line" : 100,
+        "line" : 119,
         "column" : 50,
         "source_fragment" : "hits"
       }
@@ -360,7 +439,7 @@
       "binding" : "MyIngress.t_indirect",
       "source_info" : {
         "filename" : "flow_table_v1model.p4",
-        "line" : 102,
+        "line" : 121,
         "column" : 40,
         "source_fragment" : "member_hits"
       }
@@ -372,7 +451,7 @@
       "id" : 0,
       "source_info" : {
         "filename" : "flow_table_v1model.p4",
-        "line" : 98,
+        "line" : 117,
         "column" : 25,
         "source_fragment" : "reg32"
       },
@@ -384,7 +463,7 @@
       "id" : 1,
       "source_info" : {
         "filename" : "flow_table_v1model.p4",
-        "line" : 99,
+        "line" : 118,
         "column" : 25,
         "source_fragment" : "reg64"
       },
@@ -392,7 +471,30 @@
       "bitwidth" : 64
     }
   ],
-  "calculations" : [],
+  "calculations" : [
+    {
+      "name" : "calc",
+      "id" : 0,
+      "algo" : "crc16_custom",
+      "input" : [
+        {
+          "type" : "field",
+          "value" : ["scalars", "tmp"]
+        }
+      ]
+    },
+    {
+      "name" : "calc_0",
+      "id" : 1,
+      "algo" : "crc32_custom",
+      "input" : [
+        {
+          "type" : "field",
+          "value" : ["scalars", "tmp_0"]
+        }
+      ]
+    }
+  ],
   "learn_lists" : [],
   "actions" : [
     {
@@ -456,48 +558,16 @@
       "primitives" : []
     },
     {
-      "name" : "MyIngress.drop",
+      "name" : "NoAction",
       "id" : 10,
       "runtime_data" : [],
-      "primitives" : [
-        {
-          "op" : "mark_to_drop",
-          "parameters" : [
-            {
-              "type" : "header",
-              "value" : "standard_metadata"
-            }
-          ],
-          "source_info" : {
-            "filename" : "flow_table_v1model.p4",
-            "line" : 107,
-            "column" : 8,
-            "source_fragment" : "mark_to_drop(sm)"
-          }
-        }
-      ]
+      "primitives" : []
     },
     {
-      "name" : "MyIngress.drop",
+      "name" : "NoAction",
       "id" : 11,
       "runtime_data" : [],
-      "primitives" : [
-        {
-          "op" : "mark_to_drop",
-          "parameters" : [
-            {
-              "type" : "header",
-              "value" : "standard_metadata"
-            }
-          ],
-          "source_info" : {
-            "filename" : "flow_table_v1model.p4",
-            "line" : 107,
-            "column" : 8,
-            "source_fragment" : "mark_to_drop(sm)"
-          }
-        }
-      ]
+      "primitives" : []
     },
     {
       "name" : "MyIngress.drop",
@@ -514,7 +584,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 107,
+            "line" : 127,
             "column" : 8,
             "source_fragment" : "mark_to_drop(sm)"
           }
@@ -536,7 +606,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 107,
+            "line" : 127,
             "column" : 8,
             "source_fragment" : "mark_to_drop(sm)"
           }
@@ -558,7 +628,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 107,
+            "line" : 127,
             "column" : 8,
             "source_fragment" : "mark_to_drop(sm)"
           }
@@ -580,7 +650,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 107,
+            "line" : 127,
             "column" : 8,
             "source_fragment" : "mark_to_drop(sm)"
           }
@@ -602,7 +672,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 107,
+            "line" : 127,
             "column" : 8,
             "source_fragment" : "mark_to_drop(sm)"
           }
@@ -624,7 +694,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 107,
+            "line" : 127,
             "column" : 8,
             "source_fragment" : "mark_to_drop(sm)"
           }
@@ -646,7 +716,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 107,
+            "line" : 127,
             "column" : 8,
             "source_fragment" : "mark_to_drop(sm)"
           }
@@ -654,94 +724,67 @@
       ]
     },
     {
-      "name" : "MyIngress.forward",
+      "name" : "MyIngress.drop",
       "id" : 19,
-      "runtime_data" : [
-        {
-          "name" : "port",
-          "bitwidth" : 9
-        }
-      ],
+      "runtime_data" : [],
       "primitives" : [
         {
-          "op" : "assign",
+          "op" : "mark_to_drop",
           "parameters" : [
             {
-              "type" : "field",
-              "value" : ["standard_metadata", "egress_spec"]
-            },
-            {
-              "type" : "runtime_data",
-              "value" : 0
+              "type" : "header",
+              "value" : "standard_metadata"
             }
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 110,
+            "line" : 127,
             "column" : 8,
-            "source_fragment" : "sm.egress_spec = port"
+            "source_fragment" : "mark_to_drop(sm)"
           }
         }
       ]
     },
     {
-      "name" : "MyIngress.forward",
+      "name" : "MyIngress.drop",
       "id" : 20,
-      "runtime_data" : [
-        {
-          "name" : "port",
-          "bitwidth" : 9
-        }
-      ],
+      "runtime_data" : [],
       "primitives" : [
         {
-          "op" : "assign",
+          "op" : "mark_to_drop",
           "parameters" : [
             {
-              "type" : "field",
-              "value" : ["standard_metadata", "egress_spec"]
-            },
-            {
-              "type" : "runtime_data",
-              "value" : 0
+              "type" : "header",
+              "value" : "standard_metadata"
             }
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 110,
+            "line" : 127,
             "column" : 8,
-            "source_fragment" : "sm.egress_spec = port"
+            "source_fragment" : "mark_to_drop(sm)"
           }
         }
       ]
     },
     {
-      "name" : "MyIngress.forward",
+      "name" : "MyIngress.drop",
       "id" : 21,
-      "runtime_data" : [
-        {
-          "name" : "port",
-          "bitwidth" : 9
-        }
-      ],
+      "runtime_data" : [],
       "primitives" : [
         {
-          "op" : "assign",
+          "op" : "mark_to_drop",
           "parameters" : [
             {
-              "type" : "field",
-              "value" : ["standard_metadata", "egress_spec"]
-            },
-            {
-              "type" : "runtime_data",
-              "value" : 0
+              "type" : "header",
+              "value" : "standard_metadata"
             }
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 110,
+            "line" : 127,
             "column" : 8,
-            "source_fragment" : "sm.egress_spec = port"
+            "source_fragment" : "mark_to_drop(sm)"
           }
         }
       ]
@@ -770,7 +813,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 110,
+            "line" : 130,
             "column" : 8,
             "source_fragment" : "sm.egress_spec = port"
           }
@@ -801,7 +844,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 110,
+            "line" : 130,
             "column" : 8,
             "source_fragment" : "sm.egress_spec = port"
           }
@@ -832,7 +875,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 110,
+            "line" : 130,
             "column" : 8,
             "source_fragment" : "sm.egress_spec = port"
           }
@@ -863,7 +906,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 110,
+            "line" : 130,
             "column" : 8,
             "source_fragment" : "sm.egress_spec = port"
           }
@@ -894,7 +937,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 110,
+            "line" : 130,
             "column" : 8,
             "source_fragment" : "sm.egress_spec = port"
           }
@@ -925,7 +968,162 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 110,
+            "line" : 130,
+            "column" : 8,
+            "source_fragment" : "sm.egress_spec = port"
+          }
+        }
+      ]
+    },
+    {
+      "name" : "MyIngress.forward",
+      "id" : 28,
+      "runtime_data" : [
+        {
+          "name" : "port",
+          "bitwidth" : 9
+        }
+      ],
+      "primitives" : [
+        {
+          "op" : "assign",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["standard_metadata", "egress_spec"]
+            },
+            {
+              "type" : "runtime_data",
+              "value" : 0
+            }
+          ],
+          "source_info" : {
+            "filename" : "flow_table_v1model.p4",
+            "line" : 130,
+            "column" : 8,
+            "source_fragment" : "sm.egress_spec = port"
+          }
+        }
+      ]
+    },
+    {
+      "name" : "MyIngress.forward",
+      "id" : 29,
+      "runtime_data" : [
+        {
+          "name" : "port",
+          "bitwidth" : 9
+        }
+      ],
+      "primitives" : [
+        {
+          "op" : "assign",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["standard_metadata", "egress_spec"]
+            },
+            {
+              "type" : "runtime_data",
+              "value" : 0
+            }
+          ],
+          "source_info" : {
+            "filename" : "flow_table_v1model.p4",
+            "line" : 130,
+            "column" : 8,
+            "source_fragment" : "sm.egress_spec = port"
+          }
+        }
+      ]
+    },
+    {
+      "name" : "MyIngress.forward",
+      "id" : 30,
+      "runtime_data" : [
+        {
+          "name" : "port",
+          "bitwidth" : 9
+        }
+      ],
+      "primitives" : [
+        {
+          "op" : "assign",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["standard_metadata", "egress_spec"]
+            },
+            {
+              "type" : "runtime_data",
+              "value" : 0
+            }
+          ],
+          "source_info" : {
+            "filename" : "flow_table_v1model.p4",
+            "line" : 130,
+            "column" : 8,
+            "source_fragment" : "sm.egress_spec = port"
+          }
+        }
+      ]
+    },
+    {
+      "name" : "MyIngress.forward",
+      "id" : 31,
+      "runtime_data" : [
+        {
+          "name" : "port",
+          "bitwidth" : 9
+        }
+      ],
+      "primitives" : [
+        {
+          "op" : "assign",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["standard_metadata", "egress_spec"]
+            },
+            {
+              "type" : "runtime_data",
+              "value" : 0
+            }
+          ],
+          "source_info" : {
+            "filename" : "flow_table_v1model.p4",
+            "line" : 130,
+            "column" : 8,
+            "source_fragment" : "sm.egress_spec = port"
+          }
+        }
+      ]
+    },
+    {
+      "name" : "MyIngress.forward",
+      "id" : 32,
+      "runtime_data" : [
+        {
+          "name" : "port",
+          "bitwidth" : 9
+        }
+      ],
+      "primitives" : [
+        {
+          "op" : "assign",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["standard_metadata", "egress_spec"]
+            },
+            {
+              "type" : "runtime_data",
+              "value" : 0
+            }
+          ],
+          "source_info" : {
+            "filename" : "flow_table_v1model.p4",
+            "line" : 130,
             "column" : 8,
             "source_fragment" : "sm.egress_spec = port"
           }
@@ -934,7 +1132,7 @@
     },
     {
       "name" : "MyIngress.set_all",
-      "id" : 28,
+      "id" : 33,
       "runtime_data" : [
         {
           "name" : "ip",
@@ -980,7 +1178,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 114,
+            "line" : 134,
             "column" : 8,
             "source_fragment" : "hdr.ipv4.dstAddr = ip"
           }
@@ -999,7 +1197,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 115,
+            "line" : 135,
             "column" : 8,
             "source_fragment" : "hdr.ethernet.dstAddr = mac"
           }
@@ -1018,7 +1216,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 116,
+            "line" : 136,
             "column" : 8,
             "source_fragment" : "hdr.ipv6.dstAddr = ip6"
           }
@@ -1037,7 +1235,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 117,
+            "line" : 137,
             "column" : 8,
             "source_fragment" : "sm.egress_spec = port"
           }
@@ -1056,7 +1254,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 118,
+            "line" : 138,
             "column" : 8,
             "source_fragment" : "hdr.wide.flag = flag"
           }
@@ -1075,7 +1273,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 119,
+            "line" : 139,
             "column" : 8,
             "source_fragment" : "hdr.wide.value = wide"
           }
@@ -1094,7 +1292,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 120,
+            "line" : 140,
             "column" : 8,
             "source_fragment" : "hdr.wide.vid = vid"
           }
@@ -1103,7 +1301,7 @@
     },
     {
       "name" : "MyIngress.count_forward",
-      "id" : 29,
+      "id" : 34,
       "runtime_data" : [
         {
           "name" : "port",
@@ -1125,7 +1323,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 124,
+            "line" : 144,
             "column" : 8,
             "source_fragment" : "sm.egress_spec = port"
           }
@@ -1134,7 +1332,7 @@
     },
     {
       "name" : "MyIngress.police_forward",
-      "id" : 30,
+      "id" : 35,
       "runtime_data" : [
         {
           "name" : "port",
@@ -1156,7 +1354,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 128,
+            "line" : 148,
             "column" : 8,
             "source_fragment" : "sm.egress_spec = port"
           }
@@ -1165,7 +1363,7 @@
     },
     {
       "name" : "MyIngress.mcast",
-      "id" : 31,
+      "id" : 36,
       "runtime_data" : [
         {
           "name" : "group",
@@ -1187,7 +1385,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 131,
+            "line" : 151,
             "column" : 8,
             "source_fragment" : "sm.mcast_grp = group"
           }
@@ -1196,21 +1394,119 @@
     },
     {
       "name" : "MyIngress.noop",
-      "id" : 32,
+      "id" : 37,
       "runtime_data" : [],
       "primitives" : []
     },
     {
       "name" : "MyIngress.noop",
-      "id" : 33,
+      "id" : 38,
       "runtime_data" : [],
       "primitives" : []
     },
     {
-      "name" : "flow_table_v1model229",
-      "id" : 34,
+      "name" : "MyIngress.noop",
+      "id" : 39,
+      "runtime_data" : [],
+      "primitives" : []
+    },
+    {
+      "name" : "flow_table_v1model261",
+      "id" : 40,
       "runtime_data" : [],
       "primitives" : [
+        {
+          "op" : "assign",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["scalars", "tmp"]
+            },
+            {
+              "type" : "field",
+              "value" : ["ethernet", "srcAddr"]
+            }
+          ],
+          "source_info" : {
+            "filename" : "flow_table_v1model.p4",
+            "line" : 261,
+            "column" : 59,
+            "source_fragment" : "hdr.ethernet.srcAddr"
+          }
+        },
+        {
+          "op" : "modify_field_with_hash_based_offset",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["scalars", "metadata_t.h16"]
+            },
+            {
+              "type" : "hexstr",
+              "value" : "0x0000"
+            },
+            {
+              "type" : "calculation",
+              "value" : "calc"
+            },
+            {
+              "type" : "hexstr",
+              "value" : "0x00010000"
+            }
+          ],
+          "source_info" : {
+            "filename" : "flow_table_v1model.p4",
+            "line" : 261,
+            "column" : 8,
+            "source_fragment" : "hash(meta.h16, HashAlgorithm.crc16_custom, 16w0, { hdr.ethernet.srcAddr }, 32w65536)"
+          }
+        },
+        {
+          "op" : "assign",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["scalars", "tmp_0"]
+            },
+            {
+              "type" : "field",
+              "value" : ["ethernet", "dstAddr"]
+            }
+          ],
+          "source_info" : {
+            "filename" : "flow_table_v1model.p4",
+            "line" : 262,
+            "column" : 59,
+            "source_fragment" : "hdr.ethernet.dstAddr"
+          }
+        },
+        {
+          "op" : "modify_field_with_hash_based_offset",
+          "parameters" : [
+            {
+              "type" : "field",
+              "value" : ["scalars", "metadata_t.h32"]
+            },
+            {
+              "type" : "hexstr",
+              "value" : "0x00000000"
+            },
+            {
+              "type" : "calculation",
+              "value" : "calc_0"
+            },
+            {
+              "type" : "hexstr",
+              "value" : "0x0000000100000000"
+            }
+          ],
+          "source_info" : {
+            "filename" : "flow_table_v1model.p4",
+            "line" : 262,
+            "column" : 8,
+            "source_fragment" : "hash(meta.h32, HashAlgorithm.crc32_custom, 32w0, { hdr.ethernet.dstAddr }, ..."
+          }
+        },
         {
           "op" : "count",
           "parameters" : [
@@ -1225,7 +1521,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 229,
+            "line" : 264,
             "column" : 8,
             "source_fragment" : "frames.count(0)"
           }
@@ -1248,7 +1544,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 230,
+            "line" : 265,
             "column" : 8,
             "source_fragment" : "limiter.execute_meter(0, meta.color)"
           }
@@ -1271,7 +1567,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 231,
+            "line" : 266,
             "column" : 8,
             "source_fragment" : "byte_limiter.execute_meter(0, meta.color)"
           }
@@ -1294,7 +1590,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 232,
+            "line" : 267,
             "column" : 8,
             "source_fragment" : "reg32.write(0, 1)"
           }
@@ -1317,7 +1613,7 @@
           ],
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 233,
+            "line" : 268,
             "column" : 8,
             "source_fragment" : "reg64.write(0, 1)"
           }
@@ -1326,13 +1622,13 @@
     },
     {
       "name" : "NoAction",
-      "id" : 35,
+      "id" : 41,
       "runtime_data" : [],
       "primitives" : []
     },
     {
       "name" : "MyEgress.noop",
-      "id" : 36,
+      "id" : 42,
       "runtime_data" : [],
       "primitives" : []
     }
@@ -1343,7 +1639,7 @@
       "id" : 0,
       "source_info" : {
         "filename" : "flow_table_v1model.p4",
-        "line" : 93,
+        "line" : 112,
         "column" : 8,
         "source_fragment" : "MyIngress"
       },
@@ -1354,7 +1650,7 @@
           "id" : 0,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 136,
+            "line" : 156,
             "column" : 10,
             "source_fragment" : "t_exact"
           },
@@ -1414,7 +1710,7 @@
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [28, 10, 32],
+          "action_ids" : [33, 12, 37],
           "actions" : ["MyIngress.set_all", "MyIngress.drop", "MyIngress.noop"],
           "base_default_next" : "MyIngress.t_lpm",
           "next_tables" : {
@@ -1423,7 +1719,7 @@
             "MyIngress.noop" : "MyIngress.t_lpm"
           },
           "default_entry" : {
-            "action_id" : 32,
+            "action_id" : 37,
             "action_const" : false,
             "action_data" : [],
             "action_entry_const" : false
@@ -1434,7 +1730,7 @@
           "id" : 1,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 150,
+            "line" : 170,
             "column" : 10,
             "source_fragment" : "t_lpm"
           },
@@ -1452,7 +1748,7 @@
           "with_counters" : false,
           "support_timeout" : true,
           "direct_meters" : null,
-          "action_ids" : [19, 11, 31, 0],
+          "action_ids" : [22, 13, 36, 0],
           "actions" : ["MyIngress.forward", "MyIngress.drop", "MyIngress.mcast", "NoAction"],
           "base_default_next" : "MyIngress.t_lpm6",
           "next_tables" : {
@@ -1473,7 +1769,7 @@
           "id" : 2,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 155,
+            "line" : 175,
             "column" : 10,
             "source_fragment" : "t_lpm6"
           },
@@ -1497,7 +1793,7 @@
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [20, 12, 1],
+          "action_ids" : [23, 14, 1],
           "actions" : ["MyIngress.forward", "MyIngress.drop", "NoAction"],
           "base_default_next" : "MyIngress.t_ternary",
           "next_tables" : {
@@ -1517,7 +1813,7 @@
           "id" : 3,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 162,
+            "line" : 182,
             "column" : 10,
             "source_fragment" : "t_ternary"
           },
@@ -1553,7 +1849,7 @@
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [21, 13, 2],
+          "action_ids" : [24, 15, 2],
           "actions" : ["MyIngress.forward", "MyIngress.drop", "NoAction"],
           "base_default_next" : "MyIngress.t_range",
           "next_tables" : {
@@ -1573,7 +1869,7 @@
           "id" : 4,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 171,
+            "line" : 191,
             "column" : 10,
             "source_fragment" : "t_range"
           },
@@ -1597,7 +1893,7 @@
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [22, 14, 3],
+          "action_ids" : [25, 16, 3],
           "actions" : ["MyIngress.forward", "MyIngress.drop", "NoAction"],
           "base_default_next" : "MyIngress.t_keyless",
           "next_tables" : {
@@ -1617,7 +1913,7 @@
           "id" : 5,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 178,
+            "line" : 198,
             "column" : 10,
             "source_fragment" : "t_keyless"
           },
@@ -1628,7 +1924,7 @@
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [23, 15, 4],
+          "action_ids" : [26, 17, 4],
           "actions" : ["MyIngress.forward", "MyIngress.drop", "NoAction"],
           "base_default_next" : "MyIngress.t_const_default",
           "next_tables" : {
@@ -1648,7 +1944,7 @@
           "id" : 6,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 181,
+            "line" : 201,
             "column" : 10,
             "source_fragment" : "t_const_default"
           },
@@ -1666,7 +1962,7 @@
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [24, 16],
+          "action_ids" : [27, 18],
           "actions" : ["MyIngress.forward", "MyIngress.drop"],
           "base_default_next" : "MyIngress.t_counted",
           "next_tables" : {
@@ -1674,7 +1970,7 @@
             "MyIngress.drop" : "MyIngress.t_counted"
           },
           "default_entry" : {
-            "action_id" : 16,
+            "action_id" : 18,
             "action_const" : true,
             "action_data" : [],
             "action_entry_const" : true
@@ -1685,7 +1981,7 @@
           "id" : 7,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 186,
+            "line" : 206,
             "column" : 10,
             "source_fragment" : "t_counted"
           },
@@ -1703,7 +1999,7 @@
           "with_counters" : true,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [29, 5],
+          "action_ids" : [34, 5],
           "actions" : ["MyIngress.count_forward", "NoAction"],
           "base_default_next" : "MyIngress.t_policed",
           "next_tables" : {
@@ -1722,7 +2018,7 @@
           "id" : 8,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 191,
+            "line" : 211,
             "column" : 10,
             "source_fragment" : "t_policed"
           },
@@ -1740,7 +2036,7 @@
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : "MyIngress.policer",
-          "action_ids" : [30, 6],
+          "action_ids" : [35, 6],
           "actions" : ["MyIngress.police_forward", "NoAction"],
           "base_default_next" : "MyIngress.t_dup",
           "next_tables" : {
@@ -1759,7 +2055,7 @@
           "id" : 9,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 196,
+            "line" : 216,
             "column" : 10,
             "source_fragment" : "t_dup"
           },
@@ -1777,7 +2073,7 @@
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [25, 7],
+          "action_ids" : [28, 7],
           "actions" : ["MyIngress.forward", "NoAction"],
           "base_default_next" : "MyIngress.t_indirect",
           "next_tables" : {
@@ -1796,7 +2092,7 @@
           "id" : 10,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 200,
+            "line" : 220,
             "column" : 10,
             "source_fragment" : "t_indirect"
           },
@@ -1815,7 +2111,7 @@
           "with_counters" : true,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [26, 17, 33, 8],
+          "action_ids" : [29, 19, 38, 8],
           "actions" : ["MyIngress.forward", "MyIngress.drop", "MyIngress.noop", "NoAction"],
           "base_default_next" : "MyIngress.t_selector",
           "next_tables" : {
@@ -1830,7 +2126,7 @@
           "id" : 11,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 206,
+            "line" : 226,
             "column" : 10,
             "source_fragment" : "t_selector"
           },
@@ -1849,23 +2145,89 @@
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [27, 18, 9],
+          "action_ids" : [30, 20, 9],
           "actions" : ["MyIngress.forward", "MyIngress.drop", "NoAction"],
-          "base_default_next" : "tbl_flow_table_v1model229",
+          "base_default_next" : "MyIngress.t_shared_a",
           "next_tables" : {
-            "MyIngress.forward" : "tbl_flow_table_v1model229",
-            "MyIngress.drop" : "tbl_flow_table_v1model229",
-            "NoAction" : "tbl_flow_table_v1model229"
+            "MyIngress.forward" : "MyIngress.t_shared_a",
+            "MyIngress.drop" : "MyIngress.t_shared_a",
+            "NoAction" : "MyIngress.t_shared_a"
           }
         },
         {
-          "name" : "tbl_flow_table_v1model229",
+          "name" : "MyIngress.t_shared_a",
           "id" : 12,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 229,
+            "line" : 235,
+            "column" : 10,
+            "source_fragment" : "t_shared_a"
+          },
+          "key" : [
+            {
+              "match_type" : "exact",
+              "name" : "hdr.ethernet.etherType",
+              "target" : ["ethernet", "etherType"],
+              "mask" : null
+            }
+          ],
+          "match_type" : "exact",
+          "type" : "indirect",
+          "action_profile" : "MyIngress.shared",
+          "max_size" : 1024,
+          "with_counters" : false,
+          "support_timeout" : false,
+          "direct_meters" : null,
+          "action_ids" : [31, 21, 10],
+          "actions" : ["MyIngress.forward", "MyIngress.drop", "NoAction"],
+          "base_default_next" : "MyIngress.t_shared_b",
+          "next_tables" : {
+            "MyIngress.forward" : "MyIngress.t_shared_b",
+            "MyIngress.drop" : "MyIngress.t_shared_b",
+            "NoAction" : "MyIngress.t_shared_b"
+          }
+        },
+        {
+          "name" : "MyIngress.t_shared_b",
+          "id" : 13,
+          "source_info" : {
+            "filename" : "flow_table_v1model.p4",
+            "line" : 240,
+            "column" : 10,
+            "source_fragment" : "t_shared_b"
+          },
+          "key" : [
+            {
+              "match_type" : "exact",
+              "name" : "hdr.ipv4.protocol",
+              "target" : ["ipv4", "protocol"],
+              "mask" : null
+            }
+          ],
+          "match_type" : "exact",
+          "type" : "indirect",
+          "action_profile" : "MyIngress.shared",
+          "max_size" : 1024,
+          "with_counters" : false,
+          "support_timeout" : false,
+          "direct_meters" : null,
+          "action_ids" : [32, 39, 11],
+          "actions" : ["MyIngress.forward", "MyIngress.noop", "NoAction"],
+          "base_default_next" : "tbl_flow_table_v1model261",
+          "next_tables" : {
+            "MyIngress.forward" : "tbl_flow_table_v1model261",
+            "MyIngress.noop" : "tbl_flow_table_v1model261",
+            "NoAction" : "tbl_flow_table_v1model261"
+          }
+        },
+        {
+          "name" : "tbl_flow_table_v1model261",
+          "id" : 14,
+          "source_info" : {
+            "filename" : "flow_table_v1model.p4",
+            "line" : 261,
             "column" : 8,
-            "source_fragment" : "frames.count(0); ..."
+            "source_fragment" : "hash(meta.h16, HashAlgorithm.crc16_custom, 16w0, { hdr.ethernet.srcAddr }, 32w65536); ..."
           },
           "key" : [],
           "match_type" : "exact",
@@ -1874,14 +2236,14 @@
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [34],
-          "actions" : ["flow_table_v1model229"],
+          "action_ids" : [40],
+          "actions" : ["flow_table_v1model261"],
           "base_default_next" : null,
           "next_tables" : {
-            "flow_table_v1model229" : null
+            "flow_table_v1model261" : null
           },
           "default_entry" : {
-            "action_id" : 34,
+            "action_id" : 40,
             "action_const" : true,
             "action_data" : [],
             "action_entry_const" : true
@@ -1894,7 +2256,7 @@
           "id" : 0,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 103,
+            "line" : 122,
             "column" : 26,
             "source_fragment" : "members"
           },
@@ -1905,7 +2267,7 @@
           "id" : 1,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 104,
+            "line" : 123,
             "column" : 55,
             "source_fragment" : "groups"
           },
@@ -1923,6 +2285,17 @@
               }
             ]
           }
+        },
+        {
+          "name" : "MyIngress.shared",
+          "id" : 2,
+          "source_info" : {
+            "filename" : "flow_table_v1model.p4",
+            "line" : 124,
+            "column" : 25,
+            "source_fragment" : "shared"
+          },
+          "max_size" : 4
         }
       ],
       "conditionals" : []
@@ -1932,7 +2305,7 @@
       "id" : 1,
       "source_info" : {
         "filename" : "flow_table_v1model.p4",
-        "line" : 237,
+        "line" : 272,
         "column" : 8,
         "source_fragment" : "MyEgress"
       },
@@ -1940,10 +2313,10 @@
       "tables" : [
         {
           "name" : "MyEgress.t_dup",
-          "id" : 13,
+          "id" : 15,
           "source_info" : {
             "filename" : "flow_table_v1model.p4",
-            "line" : 241,
+            "line" : 276,
             "column" : 10,
             "source_fragment" : "t_dup"
           },
@@ -1961,7 +2334,7 @@
           "with_counters" : false,
           "support_timeout" : false,
           "direct_meters" : null,
-          "action_ids" : [36, 35],
+          "action_ids" : [42, 41],
           "actions" : ["MyEgress.noop", "NoAction"],
           "base_default_next" : null,
           "next_tables" : {
@@ -1969,7 +2342,7 @@
             "NoAction" : null
           },
           "default_entry" : {
-            "action_id" : 35,
+            "action_id" : 41,
             "action_const" : false,
             "action_data" : [],
             "action_entry_const" : false

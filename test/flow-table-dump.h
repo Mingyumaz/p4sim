@@ -317,6 +317,24 @@ DumpSwitch(P4SwitchCore& core)
             meters(e["name"].asString(), ExternSize(e, "n_meters"));
         }
     }
+    // The values of the parser value sets, sorted (BMv2 keeps no order)
+    for (const Json::Value& v : root["parse_vsets"])
+    {
+        std::vector<bm::ByteContainer> values;
+        auto rc = core.parse_vset_get(0, v["name"].asString(), &values);
+        std::vector<std::string> hex;
+        for (const bm::ByteContainer& value : values)
+        {
+            hex.push_back(Hex(std::string(value.data(), value.size())));
+        }
+        std::sort(hex.begin(), hex.end());
+        out << "parser value set " << v["name"].asString() << " " << static_cast<int>(rc);
+        for (const std::string& h : hex)
+        {
+            out << " " << h;
+        }
+        out << "\n";
+    }
     return out.str();
 }
 

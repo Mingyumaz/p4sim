@@ -8,3 +8,7 @@ counter_write IngressImpl.frames 1 3 300
 counter_write frames 2 4 400
 counter_reset frames
 counter_write frames 3 5 500
+meter_get_rates meter 1
+meter_get_rates IngressImpl.meter 99
+counter_read frames 3
+counter_read frames 99
