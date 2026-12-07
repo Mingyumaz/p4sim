@@ -14,7 +14,9 @@
  * - PSA: as in psa_switch with priority queues, a packet of priority 0 goes to
  *   the last queue. With ClassOfServiceQueues
  *   (program p4src/priority/priority_psa), the class of service chooses the
- *   queue, the highest class first; without it, one queue per port.
+ *   queue, the highest class first; without it, one queue per port. The
+ *   attribute stops the simulation on v1model and with P4PifoScheduler (each
+ *   switch starts in a child process, which the abort ends).
  * - PifoQueues alone: order by rank, of equal ranks by arrival, drop policies.
  * - P4PifoScheduler (program p4src/pifo, which takes the rank from the
  *   EtherType, or gives every frame the same rank, or 7 - priority): the frames
@@ -73,11 +75,19 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
 #include <fstream>
+#include <functional>
+#include <iostream>
 #include <memory>
 #include <random>
 #include <sstream>
+#include <sys/resource.h>
+#include <sys/wait.h>
 #include <tuple>
+#include <unistd.h>
 #include <vector>
 
 using namespace ns3;
@@ -1034,6 +1044,145 @@ class PsaClassOfServiceTestCase : public TestCase
     }
 
     bool m_enable; ///< ClassOfServiceQueues
+};
+
+namespace
+{
+
+/// How a child process of RunInChild() ended
+struct ChildResult
+{
+    bool aborted;       ///< whether with SIGABRT, as NS_ABORT_MSG ends a process
+    std::string output; ///< what it wrote to its standard output and error
+};
+
+/**
+ * Run \p f in a child process. An abort (NS_ABORT_MSG) ends the process, so a
+ * test sees one only in a child. The child writes no core file, and it ends
+ * with _exit(0) when \p f returns.
+ * \param f what the child runs
+ * \return how the child ended, and what it wrote
+ */
+ChildResult
+RunInChild(const std::function<void()>& f)
+{
+    // The child must not write what this process has buffered
+    std::cout.flush();
+    std::cerr.flush();
+    std::fflush(nullptr);
+    int out[2];
+    if (pipe(out) != 0)
+    {
+        return {false, "cannot create a pipe"};
+    }
+    const pid_t pid = fork();
+    if (pid < 0)
+    {
+        close(out[0]);
+        close(out[1]);
+        return {false, "cannot fork"};
+    }
+    if (pid == 0)
+    {
+        const rlimit noCore{0, 0};
+        setrlimit(RLIMIT_CORE, &noCore);
+        dup2(out[1], STDOUT_FILENO);
+        dup2(out[1], STDERR_FILENO);
+        close(out[0]);
+        close(out[1]);
+        f();
+        std::cout.flush();
+        std::fflush(nullptr);
+        _exit(0);
+    }
+    close(out[1]);
+    std::string output;
+    std::array<char, 4096> buffer;
+    for (ssize_t n; (n = read(out[0], buffer.data(), buffer.size())) != 0;)
+    {
+        if (n > 0)
+        {
+            output.append(buffer.data(), n);
+        }
+        else if (errno != EINTR)
+        {
+            break;
+        }
+    }
+    close(out[0]);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+    {
+    }
+    return {WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT, output};
+}
+
+} // namespace
+
+/**
+ * \ingroup p4sim-tests
+ * ClassOfServiceQueues stops the simulation where it cannot work: on another
+ * architecture than PSA (here v1model), and with another QueueScheduler than the
+ * default, whose queues it needs (here P4PifoScheduler). An abort ends the
+ * process, so each switch starts in a child process (RunInChild()). A PSA switch
+ * with the default scheduler starts and does not abort.
+ */
+class ClassOfServiceAbortTestCase : public TestCase
+{
+  public:
+    ClassOfServiceAbortTestCase()
+        : TestCase("ClassOfServiceQueues aborts on v1model and with P4PifoScheduler")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        struct Case
+        {
+            uint32_t arch;         ///< P4SwitchArch
+            std::string program;   ///< the BMv2 JSON, in test/p4src
+            std::string scheduler; ///< QueueScheduler; empty: the default
+            std::string message;   ///< what the abort says; empty: no abort
+        };
+
+        const Case cases[] = {
+            {P4SWITCH_ARCH_V1MODEL,
+             "pifo/pifo_v1model.json",
+             "",
+             "ClassOfServiceQueues works with PSA switches only"},
+            {P4SWITCH_ARCH_PSA,
+             "priority/priority_psa.json",
+             PIFO,
+             "QueueScheduler " + PIFO + " does not work with ClassOfServiceQueues"},
+            {P4SWITCH_ARCH_PSA, "priority/priority_psa.json", "", ""},
+        };
+        for (const Case& c : cases)
+        {
+            Options o;
+            o.arch = c.arch;
+            o.program = c.program;
+            o.scheduler = c.scheduler;
+            o.classOfService = true;
+            const ChildResult r = RunInChild([&o]() {
+                std::vector<Arrival> arrivals;
+                BuildNetwork(o, &arrivals);
+            });
+            const std::string what =
+                c.program + (c.scheduler.empty() ? "" : " with " + c.scheduler);
+            NS_TEST_EXPECT_MSG_EQ(r.aborted,
+                                  !c.message.empty(),
+                                  what << ": wrong end of the child, which wrote:\n"
+                                       << r.output);
+            if (!c.message.empty())
+            {
+                NS_TEST_EXPECT_MSG_NE(r.output.find(c.message),
+                                      std::string::npos,
+                                      what << ": not the expected message; the child wrote:\n"
+                                           << r.output);
+            }
+        }
+    }
 };
 
 /**
@@ -3326,6 +3475,7 @@ static class P4QueueSchedulerTestSuite : public TestSuite
         AddTestCase(new PsaQueuesTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new PsaClassOfServiceTestCase(false), P4SIM_TEST_QUICK);
         AddTestCase(new PsaClassOfServiceTestCase(true), P4SIM_TEST_QUICK);
+        AddTestCase(new ClassOfServiceAbortTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new PifoQueuesTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new PifoOrderTestCase(0), P4SIM_TEST_QUICK);
         AddTestCase(new PifoOrderTestCase(1), P4SIM_TEST_QUICK);
