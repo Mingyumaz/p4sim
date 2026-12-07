@@ -644,19 +644,29 @@ void
 P4PifoTreeScheduler::SetNodeRate(const std::string& node, DataRate rate, uint64_t burst)
 {
     NS_LOG_FUNCTION(this << node << rate << burst);
-    uint32_t n = NodeIndex(node, "SetNodeRate");
-    const uint64_t bitRate = rate.GetBitRate();
+    SetAllPortsRate(NodeIndex(node, "SetNodeRate"), rate.GetBitRate(), burst, {});
+}
+
+void
+P4PifoTreeScheduler::SetAllPortsRate(uint32_t node,
+                                     uint64_t bitRate,
+                                     uint64_t burst,
+                                     const std::set<size_t>& except)
+{
     m_nodeRates.erase(std::remove_if(m_nodeRates.begin(),
                                      m_nodeRates.end(),
-                                     [n](const NodeRate& r) { return r.node == n; }),
+                                     [node](const NodeRate& r) { return r.node == node; }),
                       m_nodeRates.end());
     if (bitRate > 0)
     {
-        m_nodeRates.push_back({ALL_PORTS, n, bitRate, burst});
+        m_nodeRates.push_back({ALL_PORTS, node, bitRate, burst});
     }
     for (auto& kv : m_trees)
     {
-        kv.second.SetRate(n, bitRate, burst, Now());
+        if (except.count(kv.first) == 0)
+        {
+            kv.second.SetRate(node, bitRate, burst, Now());
+        }
     }
     WakeAll();
 }
@@ -733,20 +743,34 @@ P4PifoTreeScheduler::SetNodeRates(const std::string& text)
         return error;
     }
     // Those for every port first, which replace the ports' own: as in
-    // NodeRates, a port's own wins, whatever the order of the text
-    std::stable_partition(rates.begin(), rates.end(), [](const NodeRate& r) {
-        return r.port == ALL_PORTS;
-    });
+    // NodeRates, a port's own wins, whatever the order of the text. They leave
+    // the trees of the ports with their own entry for the node alone: a bucket
+    // set twice could let the references that wait for it pass at once (when
+    // the first rate is 0 or its burst larger)
     for (const NodeRate& r : rates)
     {
-        const std::string& name = m_shape.GetNode(r.node).name;
-        if (r.port == ALL_PORTS)
+        if (r.port != ALL_PORTS)
         {
-            SetNodeRate(name, DataRate(r.rate), r.burst);
+            continue;
         }
-        else
+        std::set<size_t> own;
+        for (const NodeRate& o : rates)
         {
-            SetNodeRate(static_cast<uint32_t>(r.port), name, DataRate(r.rate), r.burst);
+            if (o.port != ALL_PORTS && o.node == r.node)
+            {
+                own.insert(static_cast<size_t>(o.port));
+            }
+        }
+        SetAllPortsRate(r.node, r.rate, r.burst, own);
+    }
+    for (const NodeRate& r : rates)
+    {
+        if (r.port != ALL_PORTS)
+        {
+            SetNodeRate(static_cast<uint32_t>(r.port),
+                        m_shape.GetNode(r.node).name,
+                        DataRate(r.rate),
+                        r.burst);
         }
     }
     return "";

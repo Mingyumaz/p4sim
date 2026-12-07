@@ -264,6 +264,17 @@ class P4PifoTreeScheduler : public P4QueueScheduler
     /// \return its index; aborts if the tree has no such node
     uint32_t NodeIndex(const std::string& node, const std::string& function) const;
 
+    /// SetNodeRate() for every port, but the trees of the ports in \p except
+    /// keep their bucket (SetNodeRates() sets them next)
+    /// \param node a node
+    /// \param bitRate the rate in bit/s; 0: no bucket
+    /// \param burst the bucket in bytes
+    /// \param except ports whose tree is left alone
+    void SetAllPortsRate(uint32_t node,
+                         uint64_t bitRate,
+                         uint64_t burst,
+                         const std::set<size_t>& except);
+
     /// Tell the switch that the next packets of the ports with a tree may leave
     /// at other times
     void WakeAll() const;

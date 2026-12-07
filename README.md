@@ -120,7 +120,7 @@ The P4 program and its flow tables define the forwarding; the P4 program sees ev
 | Attribute | Description |
 |---|---|
 | `JsonPath` | Path to the compiled P4 program (JSON) |
-| `FlowTablePath` | Path to the flow-table file, commands of the runtime CLI of the architecture, run at start-up |
+| `FlowTablePath` | Path to the flow-table file, commands of the runtime CLI of the architecture (and P4sim's own `set_node_rate` and `set_node_limit` for a PIFO tree), run at start-up |
 | `FlowTableLoader` | `Auto` (default): run the flow table in the process, as the runtime CLI would; a file with a command that only the CLI runs goes to the CLI, with a warning (once per command). `Cli`: always the CLI, a Python program per switch, much slower ([doc/switch.md](doc/switch.md#pipeline-and-queues-of-the-switch)) |
 | `StartThriftServer` | Start the Thrift server of the switch at start-up, for a runtime CLI of your own (`ThriftPort`); default false. The CLI that runs a flow table starts it anyway |
 | `P4SwitchArch` | Architecture: 0 V1model, 1 PSA, 2 PNA, 3 Pipeline |

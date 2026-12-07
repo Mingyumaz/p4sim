@@ -292,7 +292,7 @@ Attributes of ``ns3::P4SwitchNetDevice``:
      - Path to the compiled P4 program (JSON)
    * - ``FlowTablePath``
      - empty
-     - Path to the flow-table file, commands of the runtime CLI, run at start-up
+     - Path to the flow-table file, commands of the runtime CLI (and P4sim's own ``set_node_rate`` and ``set_node_limit`` for a PIFO tree), run at start-up
    * - ``FlowTableLoader``
      - Auto
      - ``Auto``: run the flow table in the process, as the runtime CLI would; a file with a command that only the CLI runs goes to the CLI. ``Cli``: always the CLI

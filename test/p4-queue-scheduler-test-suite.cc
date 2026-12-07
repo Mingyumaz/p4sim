@@ -3326,9 +3326,11 @@ class PifoTreeNodeTextTestCase : public TestCase
  *   mistake prints the scheduler's message with its line and changes nothing;
  * - a switch without a PIFO tree (strict priority) prints that it has none;
  * - PSA (program fields_psa, Tree root): the root's bucket and limit;
- * - during the simulation (RunRateChange()): a file with set_node_rate that
- *   the switch runs then (LoadFlowTableToSwitch()) changes the rate as
- *   SetNodeRate() does, so the same frames arrive at the same times.
+ * - during the simulation (RunRateChange()): a file that the switch runs then
+ *   (LoadFlowTableToSwitch()) gives port 1's a 10 Mbps and removes a's bucket
+ *   for every port, in this order. Port 1's own entry wins, and the entry for
+ *   every port does not first let go the frames that wait for port 1's bucket:
+ *   the same frames arrive at the same times as with SetNodeRate(1, "a", 10 Mbps).
  */
 class PifoTreeFlowTableTestCase : public TestCase
 {
@@ -3421,7 +3423,7 @@ class PifoTreeFlowTableTestCase : public TestCase
 
         const Time changed = MilliSeconds(RATE_CHANGE_SENT_MS) + MicroSeconds(500);
         const std::string file = CreateTempDirFilename("node_rate_later.txt");
-        std::ofstream(file) << "set_node_rate 1/a:10Mbps\n";
+        std::ofstream(file) << "set_node_rate 1/a:10Mbps a:0\n";
         int loaded = -1;
         std::vector<Arrival> byFile = RunRateChange(changed, file, &loaded);
         std::vector<Arrival> byCall = RunRateChange(changed, "", nullptr);
