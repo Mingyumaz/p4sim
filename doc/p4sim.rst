@@ -337,7 +337,7 @@ Attributes of ``ns3::P4SwitchNetDevice``:
      - Thrift port of the runtime CLI (the server starts with ``StartThriftServer`` or the first CLI that runs on the switch); 0 picks the first free port
    * - ``EnableSwap``
      - false
-     - Swapping the P4 program at run time; the swap waits until the switch holds no packet (PNA: except those in its output queues)
+     - Swapping the P4 program at run time; the swap waits until the switch holds no packet, also none in the output queues of a PNA NIC
    * - ``TargetProfile``
      - empty
      - A target profile (``tofino-like``, ``cut-through-reference`` or a JSON file, ``doc/latency-model.md``): the latency of each packet instead of ``PipelineDelay``, and the forwarding mode and limits of the target

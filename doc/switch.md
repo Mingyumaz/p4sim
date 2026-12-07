@@ -199,7 +199,8 @@ egress gets) chooses the queue instead, as the PSA specification allows: class c
 goes to queue c, so strict priority serves the highest class first, and
 `SetEgressPriorityQueueDepth(port, c, depth)` sets the queue of class c. A clone
 has class 0, as BMv2's clone sessions have no class; a class without a queue (8
-or more) drops the packet, with a warning. It needs the default scheduler: the
+or more) gets class 0, as the PSA specification says for a class that is not
+supported, with a warning. It needs the default scheduler: the
 PIFO schedulers below order packets by rank and have no such queues.
 
 A new scheduler derives from `P4QueueScheduler`. The switch gives it every

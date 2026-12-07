@@ -12,7 +12,7 @@
  * to the receiver at 100 Mbps, so the frames queue up.
  * - Strict priority is the default, also by its name, and counts its drops.
  * - PSA: as in psa_switch with priority queues, a packet of priority 0 goes to
- *   the last queue, which set_queue_depth names. With ClassOfServiceQueues
+ *   the last queue. With ClassOfServiceQueues
  *   (program p4src/priority/priority_psa), the class of service chooses the
  *   queue, the highest class first; without it, one queue per port.
  * - PifoQueues alone: order by rank, of equal ranks by arrival, drop policies.
@@ -977,9 +977,10 @@ class PsaQueuesTestCase : public TestCase
  * service from the low byte of the EtherType; its egress writes the class that it
  * gets into the source address). A burst of 11 frames: frame 0 goes on the wire
  * at once, the others wait. With the attribute, class c goes to queue c, so they
- * leave by class, the highest first, of equal classes in their order, and class
- * 8, which has no queue, is dropped. Without it (the default, as psa_switch) all
- * share one queue and leave in their order. Either way the egress gets the class.
+ * leave by class, the highest first, of equal classes in their order; class 8,
+ * which has no queue, becomes class 0, as the PSA specification says, also for
+ * the egress. Without it (the default, as psa_switch) all share one queue and
+ * leave in their order, and the egress gets the class that the ingress set.
  */
 class PsaClassOfServiceTestCase : public TestCase
 {
@@ -1015,7 +1016,7 @@ class PsaClassOfServiceTestCase : public TestCase
         Simulator::Stop(MilliSeconds(5));
         Simulator::Run();
 
-        std::vector<uint32_t> want = {0, 3, 5, 9, 7, 1, 10, 4, 2, 6};
+        std::vector<uint32_t> want = {0, 3, 5, 9, 7, 1, 10, 4, 2, 6, 8};
         if (!m_enable)
         {
             want = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
@@ -1024,8 +1025,9 @@ class PsaClassOfServiceTestCase : public TestCase
         for (const Arrival& a : arrivals)
         {
             const uint32_t k = a.size - 14 - 200;
+            const uint32_t egressClass = (m_enable && classes.at(k) >= 8) ? 0 : classes.at(k);
             NS_TEST_EXPECT_MSG_EQ(a.source,
-                                  classes.at(k),
+                                  egressClass,
                                   "The egress did not get the class of frame " << k);
         }
         Simulator::Destroy();
