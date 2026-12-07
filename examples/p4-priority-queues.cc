@@ -244,13 +244,13 @@ main(int argc, char* argv[])
         double mean = 0;
         for (const Time& d : f.delay)
         {
-            mean += d.GetMicroSeconds();
+            mean += d.ToDouble(Time::US);
         }
         size_t n = f.delay.size();
         mean = n ? mean / n : 0;
         double p99 =
-            n ? f.delay[std::max<size_t>(1, std::ceil(0.99 * n)) - 1].GetMicroSeconds() : 0;
-        double max = n ? f.delay.back().GetMicroSeconds() : 0;
+            n ? f.delay[std::max<size_t>(1, std::ceil(0.99 * n)) - 1].ToDouble(Time::US) : 0;
+        double max = n ? f.delay.back().ToDouble(Time::US) : 0;
         double lost = f.sent ? 100.0 * (f.sent - n) / f.sent : 0;
         std::cout << std::left << std::setw(22) << f.name << std::right << std::setw(7) << f.sent
                   << std::setw(10) << n << std::fixed << std::setprecision(1) << std::setw(7)

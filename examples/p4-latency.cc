@@ -48,6 +48,7 @@
 
 #include <algorithm>
 #include <iomanip>
+#include <vector>
 
 using namespace ns3;
 
@@ -196,12 +197,21 @@ main(int argc, char* argv[])
         {"4 120 Mbps on 100 Mbps", Seconds(0), MicroSeconds(1), "100Mbps", "120Mbps"},
     };
 
-    std::cout << "run                        sent  received   one-way delay (us): no queue      min"
-                 "     mean      max   in the queue (P4, mean us)\n";
-    bool pass = true;
+    // Each switch prints its Thrift port: finish all runs, then print the table
+    std::vector<Result> results;
     for (const Scenario& s : scenarios)
     {
-        Result r = Run(s, seconds);
+        results.push_back(Run(s, seconds));
+    }
+
+    std::cout << "\n"
+              << "run                        sent  received   one-way delay (us): no queue      min"
+                 "     mean      max   in the queue (P4, mean us)\n";
+    bool pass = true;
+    for (size_t i = 0; i < results.size(); i++)
+    {
+        const Scenario& s = scenarios[i];
+        Result& r = results[i];
         std::sort(r.delay.begin(), r.delay.end());
         double mean = 0;
         for (const Time& d : r.delay)
