@@ -520,8 +520,11 @@ pvs_clear MyParser.pvs_vid
 pvs_clear pvs_vid
 pvs_clear MyParser.pvs_vid x
 pvs_clear MyParser.pvs_port
-pvs_add MyParser.pvs_port 0x1ff
+# What the switches keep: -1 is 0, and 7 is removed again
 pvs_add MyParser.pvs_port 0x123
+pvs_add MyParser.pvs_port -1
+pvs_add MyParser.pvs_port 7
+pvs_remove MyParser.pvs_port 7
 
 # Custom CRCs: the calculation's name exactly; hex_to_i16() and hex_to_i32()
 set_crc16_parameters calc 0x8005 0x0000 0x0000 true true

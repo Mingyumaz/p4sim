@@ -121,6 +121,22 @@ WithoutLines(const std::string& dump, const std::string& prefix)
     return text;
 }
 
+/// The lines of \p dump that start with \p prefix
+std::string
+OnlyLines(const std::string& dump, const std::string& prefix)
+{
+    std::istringstream in(dump);
+    std::string text;
+    for (std::string line; std::getline(in, line);)
+    {
+        if (line.rfind(prefix, 0) == 0)
+        {
+            text += line + "\n";
+        }
+    }
+    return text;
+}
+
 /// The multicast groups, nodes and LAGs of \p sw
 std::string
 Multicast(Ptr<P4SwitchNetDevice> sw)
@@ -441,16 +457,18 @@ class FlowTableParserValueSetTestCase : public TestCase
         WriteFile(flowTable,
                   "pvs_add MyParser.pvs_type 0x9100\n"
                   "pvs_add pvs_type 0x8100\n"
-                  "pvs_add MyParser.pvs_type 0\n"
+                  "pvs_add MyParser.pvs_type 0x8100\n"
                   "pvs_add MyParser.pvs_type -1\n"
                   "pvs_add MyParser.pvs_type 65535\n"
-                  "pvs_remove MyParser.pvs_type 0\n"
+                  "pvs_remove MyParser.pvs_type 0x8100\n"
                   "pvs_add MyParser.pvs_vid 0xabc\n"
                   "pvs_add MyParser.pvs_vid 0x1000\n"
                   "pvs_add MyParser.pvs_vid 1\n");
         Loaded loaded = Load(P4SWITCH_ARCH_V1MODEL, json, flowTable, "Auto");
         NS_TEST_EXPECT_MSG_EQ(loaded.thrift, false, "The file went to the CLI");
-        NS_TEST_EXPECT_MSG_NE(loaded.dump.find("parser value set MyParser.pvs_type 0 9100 ffff\n"),
+        // -1 is 0000, apart from 65535
+        NS_TEST_EXPECT_MSG_NE(loaded.dump.find(
+                                  "parser value set MyParser.pvs_type 0 0000 9100 ffff\n"),
                               std::string::npos,
                               "Wrong values:\n"
                                   << loaded.dump);
@@ -525,6 +543,15 @@ class FlowTableResetTestCase : public TestCase
                                               withoutKept(fresh.dump)),
                               "",
                               "After reset_state the switch differs from one without a flow table");
+        // The mirroring sessions and the values of the parser value sets stay
+        for (const std::string prefix : {"mirroring ", "parser value set MyParser.pvs_port "})
+        {
+            const std::string before = OnlyLines(loaded.dump, prefix);
+            NS_TEST_EXPECT_MSG_NE(before, "", "The flow table set no " << prefix);
+            NS_TEST_EXPECT_MSG_EQ(OnlyLines(DumpSwitch(*loaded.sw->GetCore()), prefix),
+                                  before,
+                                  "reset_state did not keep " << prefix);
+        }
 
         // BMv2 keeps the handles of the selector groups through reset_state, so
         // a new group got a handle that BMv2 no longer held; P4SwitchCore

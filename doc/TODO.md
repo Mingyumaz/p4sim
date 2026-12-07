@@ -142,7 +142,7 @@ the run time in the default build.
   process (`P4FlowTableLoader`), but a file with one of the few commands left
   (`help`, `shell`, `load_new_config_file`, `swap_configs`, `port_add`,
   `port_remove`, `write_config_to_file`, `serialize_state`,
-  `set_toeplitz_hash_key`, `mc_dump`, the multicast commands of PNA, which
+  `set_toeplitz_hash_key`, `mc_dump`, `EOF`, on PSA `mirroring_get`, the multicast commands of PNA, which
   `bm_CLI` cannot run either) still starts the Python CLI for the whole file, at
   about 85 ms per switch. Add them to the loader, with cases in
   `p4-flow-table-loader`, when a flow table needs them.
