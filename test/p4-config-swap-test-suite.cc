@@ -13,7 +13,8 @@
  * the core must find its fields again. PNA's output queues hold frames that
  * have left the pipeline and hold no PHV; the swap waits for them too, as for
  * the frames in a transfer buffer. The pipeline core has no queue: it is tested
- * with an idle switch.
+ * with an idle switch. A swap that waits for a frame in the pipeline of a PNA NIC
+ * takes place when the NIC drops that frame.
  */
 
 #include "ns3/core-module.h"
@@ -269,6 +270,93 @@ ConfigSwapTestCase::DoRun()
 }
 
 /**
+ * A PNA NIC whose output queues take no frame (QueueBufferSize 0) drops every
+ * frame that leaves its pipeline. A swap asked for while a frame is in the
+ * pipeline (PipelineDelay) waits for it, and takes place when the full queue
+ * drops it: no later event of the NIC would set it off.
+ */
+class PnaDropSwapTestCase : public TestCase
+{
+  public:
+    PnaDropSwapTestCase()
+        : TestCase("pna: a swap that waits for a frame takes place when a full output queue "
+                   "drops the frame")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        Ptr<Node> nicNode = CreateObject<Node>();
+        Ptr<P4SwitchNetDevice> nic = CreateObject<P4SwitchNetDevice>();
+        nic->SetAttribute("P4SwitchArch", UintegerValue(P4NIC_ARCH_PNA));
+        nic->SetAttribute(
+            "JsonPath",
+            StringValue(CreateDataDirFilename("p4src/egress_ports/egress_ports_pna.json")));
+        nic->SetAttribute("FlowTablePath", StringValue(""));
+        nic->SetAttribute("EnableSwap", BooleanValue(true));
+        nic->SetAttribute("BmLogLevel", StringValue("off"));
+        nic->SetAttribute("QueueBufferSize", UintegerValue(0));
+        nic->SetAttribute("PipelineDelay", TimeValue(MicroSeconds(10)));
+        nicNode->AddDevice(nic);
+
+        std::vector<Arrival> arrivals; // at host 1
+        Ptr<SwitchedEthernetHostDevice> hosts[2];
+        const char* macs[] = {"00:00:00:00:00:10", "00:00:00:00:00:01"};
+        for (uint32_t i = 0; i < 2; i++)
+        {
+            Ptr<SwitchedEthernetChannel> channel = CreateObject<SwitchedEthernetChannel>();
+            channel->SetAttribute("DataRate", DataRateValue(DataRate("10Gbps")));
+            nic->Attach(channel);
+            Ptr<Node> node = CreateObject<Node>();
+            hosts[i] = CreateObject<SwitchedEthernetHostDevice>();
+            hosts[i]->SetAddress(Mac48Address(macs[i]));
+            node->AddDevice(hosts[i]);
+            hosts[i]->Attach(channel);
+        }
+        hosts[1]->TraceConnectWithoutContext("PromiscSniffer",
+                                             MakeBoundCallback(&Record, &arrivals));
+        nic->Initialize();
+        P4SwitchCore* core = nic->GetCore();
+
+        // The frame reaches the NIC about 1 us after it is sent and leaves the
+        // pipeline 10 us later; the swap is asked for in between
+        bool pendingAfterRequest = false;
+        bool pendingAfterDrop = true;
+        Simulator::Schedule(MicroSeconds(1), [&]() {
+            hosts[0]->Send(Create<Packet>(PAYLOAD), hosts[1]->GetAddress(), 0x88b5);
+        });
+        Simulator::Schedule(MicroSeconds(6), [&]() {
+            std::string json = CreateDataDirFilename("p4src/swap/swap_pna.json");
+            NS_TEST_EXPECT_MSG_EQ(core->load_new_config(ReadFile(json)),
+                                  bm::RuntimeInterface::SUCCESS,
+                                  "load_new_config failed");
+            NS_TEST_EXPECT_MSG_EQ(core->swap_configs(),
+                                  bm::RuntimeInterface::SUCCESS,
+                                  "swap_configs failed");
+            pendingAfterRequest = core->IsSwapPending();
+        });
+        Simulator::Schedule(MicroSeconds(30), [&]() { pendingAfterDrop = core->IsSwapPending(); });
+        Simulator::Stop(MilliSeconds(1));
+        Simulator::Run();
+
+        NS_TEST_EXPECT_MSG_EQ(pendingAfterRequest,
+                              true,
+                              "The swap did not wait for the frame in the pipeline");
+        NS_TEST_EXPECT_MSG_EQ(pendingAfterDrop,
+                              false,
+                              "The swap did not take place when the frame was dropped");
+        NS_TEST_EXPECT_MSG_EQ(arrivals.size(), 0, "A frame left the NIC");
+    }
+
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+};
+
+/**
  * Without EnableSwap, BMv2 refuses to load a new program, and the switch keeps
  * forwarding with its program.
  */
@@ -330,6 +418,7 @@ static class P4ConfigSwapTestSuite : public TestSuite
                     P4SIM_TEST_QUICK);
         AddTestCase(new ConfigSwapTestCase("pna", P4NIC_ARCH_PNA, true, SwapBy::CORE),
                     P4SIM_TEST_QUICK);
+        AddTestCase(new PnaDropSwapTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new ConfigSwapTestCase("pipeline", P4SWITCH_ARCH_PIPELINE, false, SwapBy::CORE),
                     P4SIM_TEST_QUICK);
         AddTestCase(new ConfigSwapTestCase("psa", P4SWITCH_ARCH_PSA, true, SwapBy::CORE),
