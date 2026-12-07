@@ -120,6 +120,7 @@ P4PnaNic::main_processing_pipeline()
     if (out_port == static_cast<int>(m_dropPort))
     {
         NS_LOG_DEBUG("PNA: drop_packet() invoked – discarding packet");
+        CheckPendingSwap(); // after this event, which frees the packet
         return false;
     }
 
@@ -214,6 +215,19 @@ P4PnaNic::ProgramSwapped()
     m_program.found = false; // the new program has other objects and another PHV
 }
 
+bool
+P4PnaNic::HoldsQueuedFrames() const
+{
+    for (const auto& kv : m_portTxState)
+    {
+        if (!kv.second.queue.empty())
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 const P4PnaNic::ProgramObjects&
 P4PnaNic::Program(bm::PHV* phv)
 {
@@ -286,6 +300,8 @@ P4PnaNic::EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet)
     if (pstate.queue.size() >= m_queueBufferSize)
     {
         NS_LOG_WARN("PNA port " << egress_port << ": output queue full, packet dropped");
+        packet.reset();
+        CheckPendingSwap(); // the NIC may hold no packet now
         return;
     }
     uint16_t protocol = RegisterAccess::get_ns_protocol(packet.get());
@@ -310,6 +326,7 @@ P4PnaNic::ScheduleTxIfNeeded(uint32_t port)
     }
     QueuedFrame frame = std::move(pstate.queue.front());
     pstate.queue.pop_front();
+    CheckPendingSwap(); // the last queued frame may leave the NIC now
     pstate.busy = true;
 
     NS_LOG_DEBUG("PNA port " << port << ": transmitting " << frame.packet->GetSize() << " B, "

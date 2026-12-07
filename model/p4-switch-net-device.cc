@@ -267,6 +267,19 @@ P4SwitchNetDevice::GetTypeId()
                 MakeObjectFactoryAccessor(&P4SwitchNetDevice::m_queueScheduler),
                 MakeObjectFactoryChecker())
 
+            .AddAttribute("ClassOfServiceQueues",
+                          "PSA: if true, the class_of_service that the ingress sets chooses "
+                          "the output queue, as the PSA specification allows: class c goes "
+                          "to queue c of its port, so the default scheduler serves the "
+                          "highest class first. A clone has class 0; a class without a queue "
+                          "(8 or more) gets class 0, as the specification says, with a "
+                          "warning. It needs the default QueueScheduler. "
+                          "False (the default): as BMv2's psa_switch, the class only goes to "
+                          "the egress, and all packets of a port share one queue.",
+                          BooleanValue(false),
+                          MakeBooleanAccessor(&P4SwitchNetDevice::m_classOfServiceQueues),
+                          MakeBooleanChecker())
+
             .AddAttribute("TargetProfile",
                           "A target profile (doc/latency-model.md): the name of a profile in "
                           "the folder profiles/ (\"tofino-like\", \"cut-through-reference\") or "
@@ -491,6 +504,10 @@ P4SwitchNetDevice::DoInitialize()
         NS_ABORT_MSG_IF(m_enableVoqFabric,
                         "QueueScheduler " << schedulerType.GetName()
                                           << " does not work with EnableVoqFabric");
+        NS_ABORT_MSG_IF(m_classOfServiceQueues,
+                        "QueueScheduler " << schedulerType.GetName()
+                                          << " does not work with ClassOfServiceQueues, which "
+                                             "needs the default scheduler's queues");
         NS_ABORT_MSG_IF(m_targetProfile && m_targetProfile->queueCapacity == 0,
                         "QueueScheduler " << schedulerType.GetName() << " needs output queues; "
                                           << "target profile " << m_targetProfile->name
@@ -503,6 +520,8 @@ P4SwitchNetDevice::DoInitialize()
                         m_switchArch != P4SWITCH_ARCH_PIPELINE,
                     "DropPort works with v1model switches and the pipeline core only; PSA and "
                     "PNA have no drop port");
+    NS_ABORT_MSG_IF(m_classOfServiceQueues && m_switchArch != P4SWITCH_ARCH_PSA,
+                    "ClassOfServiceQueues works with PSA switches only");
 
     switch (m_switchArch)
     {
@@ -532,6 +551,7 @@ P4SwitchNetDevice::DoInitialize()
                                                   m_InputBufferSizeLow,
                                                   m_queueBufferSize);
         ConfigureCore(*m_psaSwitch);
+        m_psaSwitch->SetClassOfServiceQueues(m_classOfServiceQueues);
         // Before the flow table, which may set queue depths and rates
         m_psaSwitch->SetQueueScheduler(m_queueScheduler.Create<P4QueueScheduler>());
         m_psaSwitch->InitializeSwitchFromP4Json(m_jsonPath);

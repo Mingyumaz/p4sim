@@ -132,6 +132,19 @@ class P4CorePsa : public P4SwitchCore
 
     /// @brief The number of priority queues per port
     size_t GetNQueuesPerPort() const;
+
+    /**
+     * @brief Let the class of service choose the output queue (the
+     * ClassOfServiceQueues attribute of P4SwitchNetDevice)
+     * @param enable if true, a packet goes to the queue of its
+     *        psa_egress_input_metadata.class_of_service (the ingress's class; 0
+     *        for a clone), and a class without a queue becomes class 0, as the
+     *        PSA specification says, with a warning;
+     *        if false (the default), as in psa_switch, all packets of a port
+     *        share one queue
+     */
+    void SetClassOfServiceQueues(bool enable);
+
     /// @brief The capacity of an egress queue in packets (set_queue_depth)
     size_t GetEgressPriorityQueueDepth(size_t port, size_t priority) const;
     /// @brief The rate of an egress queue in packets per second, 0 = no limit (set_queue_rate)
@@ -150,7 +163,8 @@ class P4CorePsa : public P4SwitchCore
     uint64_t m_packetId;
     uint64_t m_switchRate; //!< Packet rate of the whole pipeline (pps), 0 = no limit
     size_t m_nbQueuesPerPort;
-    size_t m_inputBufferSize; //!< Capacity of input_buffer (packets)
+    size_t m_inputBufferSize;           //!< Capacity of input_buffer (packets)
+    bool m_classOfServiceQueues{false}; //!< see SetClassOfServiceQueues()
 
     /**
      * @brief What the core uses of the loaded program on every packet, found by

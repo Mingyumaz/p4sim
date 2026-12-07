@@ -82,9 +82,9 @@ simulation. The attributes of `P4SwitchNetDevice` set the timing:
   it does not contain the wait in this buffer. A port can hold
   `TransferBufferSize` more frames than `QueueBufferSize` allows.
 - **`EnableSwap`** allows swapping the P4 program at run time. The swap waits
-  until the switch holds no packet, the frames in the transfer buffers included;
-  frames that arrive meanwhile wait and use the new program. On PNA it does not
-  wait for the frames in the output queues ([TODO.md](TODO.md)).
+  until the switch holds no packet, the frames in the transfer buffers and in
+  PNA's output queues included; frames that arrive meanwhile wait and use the
+  new program.
 - **`DropPort`** (v1model and the pipeline core, 511 by default) is the drop
   port, as with `simple_switch --drop-port`, chosen per switch: `mark_to_drop()`
   sets `egress_spec` to it, and a packet whose `egress_spec` is the drop port at
@@ -189,9 +189,19 @@ A PSA switch works as BMv2's psa_switch built with priority queues
 0 is served first, so the switch puts a packet of priority p
 (`intrinsic_metadata.priority`) into queue 7 − p. PSA programs have no such
 field, so every packet goes to queue 7, which makes one FIFO per port, as in the
-stock psa_switch. `set_queue_depth` and `set_queue_rate` with a priority (in the
-flow table file; psa_switch_CLI has only the forms for a port and for all ports)
-name the queue. PSA has no queueing metadata.
+stock psa_switch. psa_switch_CLI, and so the flow table file, has only the forms
+of `set_queue_depth` and `set_queue_rate` for a port and for all ports (it
+ignores a priority); the core's `SetEgressPriorityQueueDepth()` and
+`SetEgressPriorityQueueRate()` set a single queue. PSA has no queueing
+metadata. With `ClassOfServiceQueues` (false by default), the class of service
+that the ingress sets (`psa_ingress_output_metadata.class_of_service`, which the
+egress gets) chooses the queue instead, as the PSA specification allows: class c
+goes to queue c, so strict priority serves the highest class first, and
+`SetEgressPriorityQueueDepth(port, c, depth)` sets the queue of class c. A clone
+has class 0, as BMv2's clone sessions have no class; a class without a queue (8
+or more) gets class 0, as the PSA specification says for a class that is not
+supported, with a warning. It needs the default scheduler: the
+PIFO schedulers below order packets by rank and have no such queues.
 
 A new scheduler derives from `P4QueueScheduler`. The switch gives it every
 packet that leaves the ingress, with the metadata it needs (`Enqueue()`), and

@@ -906,13 +906,17 @@ bool
 P4SwitchCore::HoldsPackets()
 {
     // Frames in a transfer buffer have passed the pipeline and hold no PHV, but
-    // they have not left the switch
+    // they have not left the switch; so have those in PNA's output queues
     for (const auto& kv : m_transferBuffers)
     {
         if (!kv.second.empty())
         {
             return true;
         }
+    }
+    if (HoldsQueuedFrames())
+    {
+        return true;
     }
     const std::unique_ptr<bm::PHVSourceIface>& phvSource = this->*PhvSource(PhvSourceTag{});
     for (bm::cxt_id_t cxt = 0; cxt < get_nb_cxts(); cxt++)
@@ -2146,6 +2150,12 @@ P4SwitchCore::swap_notify_()
 void
 P4SwitchCore::ProgramSwapped()
 {
+}
+
+bool
+P4SwitchCore::HoldsQueuedFrames() const
+{
+    return false;
 }
 
 P4SwitchCore::PhvField

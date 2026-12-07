@@ -323,6 +323,9 @@ Attributes of ``ns3::P4SwitchNetDevice``:
    * - ``EnableVoqFabric``
      - false
      - V1model: use the VOQ + fabric traffic manager instead of the output queues
+   * - ``ClassOfServiceQueues``
+     - false
+     - PSA: the ``class_of_service`` that the ingress sets chooses the output queue (class c, queue c; the highest class first; default scheduler only); false: one queue per port, as BMv2's psa_switch
    * - ``QueueScheduler``
      - ``ns3::P4StrictPriorityScheduler``
      - V1model: the output queues and the scheduler of each port, by type and attributes; ``ns3::P4PifoScheduler`` (a PIFO per port) or ``ns3::P4PifoTreeScheduler`` (a PIFO tree per port) instead of the eight strict-priority queues (``doc/switch.md``)
@@ -334,7 +337,7 @@ Attributes of ``ns3::P4SwitchNetDevice``:
      - Thrift port of the runtime CLI (the server starts with ``StartThriftServer`` or the first CLI that runs on the switch); 0 picks the first free port
    * - ``EnableSwap``
      - false
-     - Swapping the P4 program at run time; the swap waits until the switch holds no packet (PNA: except those in its output queues)
+     - Swapping the P4 program at run time; the swap waits until the switch holds no packet, also none in the output queues of a PNA NIC
    * - ``TargetProfile``
      - empty
      - A target profile (``tofino-like``, ``cut-through-reference`` or a JSON file, ``doc/latency-model.md``): the latency of each packet instead of ``PipelineDelay``, and the forwarding mode and limits of the target
@@ -460,7 +463,7 @@ Troubleshooting
 Validation
 **********
 
-The module has 24 test suites with 320 test cases, from unit tests of
+The module has 24 test suites with 325 test cases, from unit tests of
 single classes to packet tests that send frames through a switch and check the
 frames that leave it (``p4-packet``, with test files in the format of p4c's
 STF).  Among them:

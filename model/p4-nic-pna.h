@@ -115,6 +115,12 @@ class P4PnaNic : public P4SwitchCore
      */
     void ProgramSwapped() override;
 
+    /**
+     * @brief [override] Whether a frame waits in an output queue: it has passed
+     * the pipeline and holds no PHV, and a program swap waits for it
+     */
+    bool HoldsQueuedFrames() const override;
+
   private:
     /**
      * @brief What the NIC uses of the loaded program on every packet, found by
