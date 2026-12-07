@@ -7,9 +7,11 @@
 // actions with parameters of these widths, a table with entry timeouts, a
 // keyless table, a constant default action, a direct counter and a direct
 // meter, counter, meter and register arrays, a table and an action whose
-// short names two controls share, and two indirect tables: one with an action
-// profile (and a direct counter), one with an action selector. It is not meant
-// to forward anything useful.
+// short names two controls share, and indirect tables: one with an action
+// profile (and a direct counter), one with an action selector, and two that
+// share an action profile; parser value sets of 16, 12 and 9 bits, and hashes
+// with crc16_custom and crc32_custom. It is not meant to forward anything
+// useful.
 
 #include <core.p4>
 #include <v1model.p4>
@@ -59,22 +61,32 @@ struct headers_t {
 struct metadata_t {
     bit<16> l4port;
     bit<32> color;
+    bit<16> h16;
+    bit<32> h32;
 }
 
 parser MyParser(packet_in pkt, out headers_t hdr, inout metadata_t meta,
                 inout standard_metadata_t sm) {
+    value_set<bit<16>>(4) pvs_type;
+    value_set<bit<12>>(4) pvs_vid;
+    value_set<bit<9>>(4) pvs_port;
+
     state start {
         pkt.extract(hdr.ethernet);
         transition select(hdr.ethernet.etherType) {
             0x0800: parse_ipv4;
             0x86dd: parse_ipv6;
             0x9000: parse_wide;
+            pvs_type: parse_wide;
             default: accept;
         }
     }
     state parse_ipv4 {
         pkt.extract(hdr.ipv4);
-        transition accept;
+        transition select(sm.ingress_port) {
+            pvs_port: parse_vid;
+            default: accept;
+        }
     }
     state parse_ipv6 {
         pkt.extract(hdr.ipv6);
@@ -82,6 +94,13 @@ parser MyParser(packet_in pkt, out headers_t hdr, inout metadata_t meta,
     }
     state parse_wide {
         pkt.extract(hdr.wide);
+        transition select(hdr.wide.vid) {
+            pvs_vid: parse_vid;
+            default: accept;
+        }
+    }
+    state parse_vid {
+        meta.l4port = 1;
         transition accept;
     }
 }
@@ -102,6 +121,7 @@ control MyIngress(inout headers_t hdr, inout metadata_t meta,
     direct_counter(CounterType.packets) member_hits;
     action_profile(32w16) members;
     action_selector(HashAlgorithm.crc16, 32w16, 32w14) groups;
+    action_profile(32w4) shared;
 
     action drop() {
         mark_to_drop(sm);
@@ -212,6 +232,16 @@ control MyIngress(inout headers_t hdr, inout metadata_t meta,
         actions = { forward; drop; }
         implementation = groups;
     }
+    table t_shared_a {
+        key = { hdr.ethernet.etherType: exact; }
+        actions = { forward; drop; }
+        implementation = shared;
+    }
+    table t_shared_b {
+        key = { hdr.ipv4.protocol: exact; }
+        actions = { forward; noop; }
+        implementation = shared;
+    }
 
     apply {
         t_exact.apply();
@@ -226,6 +256,11 @@ control MyIngress(inout headers_t hdr, inout metadata_t meta,
         t_dup.apply();
         t_indirect.apply();
         t_selector.apply();
+        t_shared_a.apply();
+        t_shared_b.apply();
+        hash(meta.h16, HashAlgorithm.crc16_custom, 16w0, { hdr.ethernet.srcAddr }, 32w65536);
+        hash(meta.h32, HashAlgorithm.crc32_custom, 32w0, { hdr.ethernet.dstAddr },
+             64w4294967296);
         frames.count(0);
         limiter.execute_meter(0, meta.color);
         byte_limiter.execute_meter(0, meta.color);

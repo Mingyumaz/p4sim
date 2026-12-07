@@ -1,0 +1,24 @@
+# reset_state in a flow table for flow_table_v1model.json (p4-flow-table-loader
+# suite): it clears what the lines above it set, and the lines below it run on
+# the reset switch, in simple_switch_CLI and in the process
+table_add t_lpm forward 10.0.0.0/8 => 1
+mc_mgrp_create 1
+mc_node_create 0 1 2
+mc_node_associate 1 0
+act_prof_create_member groups forward 1
+act_prof_create_group groups
+act_prof_add_member_to_group groups 0 0
+table_indirect_add_with_group t_selector 00:00:00:00:00:01 => 0
+pvs_add MyParser.pvs_port 0x1ff
+register_write reg32 1 5
+counter_write frames 1 2 3
+meter_array_set_rates limiter 1:1 2:2
+mirroring_add 5 2
+reset_state
+reset_state now
+table_add t_lpm forward 10.1.0.0/16 => 2
+mc_mgrp_create 2
+mc_node_create 3 4
+act_prof_create_group groups
+act_prof_create_member members forward 3
+register_write reg32 2 6

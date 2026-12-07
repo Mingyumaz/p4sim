@@ -141,9 +141,10 @@ Measured in [performance.md](performance.md) (November 2026); the shares are of
 the run time in the default build.
 
 - **Flow-table commands that only the CLI runs.** The flow table runs in the
-  process (`P4FlowTableLoader`), but a file with another command (the ones that
-  only print, such as `table_dump` or `counter_read`, `reset_state`, the
-  deprecated `table_indirect_*_member` forms, the PRE commands of PNA, which
+  process (`P4FlowTableLoader`), but a file with one of the few commands left
+  (`help`, `shell`, `load_new_config_file`, `swap_configs`, `port_add`,
+  `port_remove`, `write_config_to_file`, `serialize_state`,
+  `set_toeplitz_hash_key`, `mc_dump`, `EOF`, on PSA `mirroring_get`, the multicast commands of PNA, which
   `bm_CLI` cannot run either) still starts the Python CLI for the whole file, at
   about 85 ms per switch. Add them to the loader, with cases in
   `p4-flow-table-loader`, when a flow table needs them.

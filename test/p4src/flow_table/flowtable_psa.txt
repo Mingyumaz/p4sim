@@ -33,3 +33,9 @@ mc_node_associate 2 2
 mc_node_dissociate 2 2
 mc_node_destroy 2
 mc_mgrp_destroy 2
+table_num_entries mac_port
+table_dump_entry mac_port 0
+table_dump_entry mac_port 99
+get_time_elapsed
+get_time_since_epoch
+nosuch_command 1

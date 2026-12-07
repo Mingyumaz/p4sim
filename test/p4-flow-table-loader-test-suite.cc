@@ -7,8 +7,10 @@
  * table into two switches, one each way, reads back everything that the
  * commands can change (flow-table-dump.h) and compares it, with the errors that
  * the two ways print. p4src/flow_table/flowtable_v1model.txt holds every
- * command, match kind and value format that the loader runs, and the errors of
- * the CLI; the other files cover PSA, its externs, PNA and the pipeline core.
+ * command, match kind and value format that the loader runs (also the
+ * commands that only print, whose errors count), and the errors of the CLI;
+ * the other files cover reset_state, PSA, its externs, PNA and the pipeline
+ * core.
  * A file with a command that only the CLI runs, or a value that ends the CLI,
  * goes to the CLI as a whole.
  */
@@ -119,6 +121,22 @@ WithoutLines(const std::string& dump, const std::string& prefix)
     return text;
 }
 
+/// The lines of \p dump that start with \p prefix
+std::string
+OnlyLines(const std::string& dump, const std::string& prefix)
+{
+    std::istringstream in(dump);
+    std::string text;
+    for (std::string line; std::getline(in, line);)
+    {
+        if (line.rfind(prefix, 0) == 0)
+        {
+            text += line + "\n";
+        }
+    }
+    return text;
+}
+
 /// The multicast groups, nodes and LAGs of \p sw
 std::string
 Multicast(Ptr<P4SwitchNetDevice> sw)
@@ -134,8 +152,8 @@ Multicast(Ptr<P4SwitchNetDevice> sw)
  * the same table entries (handles, keys, priorities, timeouts, actions, data,
  * direct counters and meters), default entries, multicast groups, nodes and
  * LAGs, mirroring sessions, queue depths and rates, registers, counters and
- * meters, and the same errors, with the same file and line. The in-process
- * load starts no Thrift server, the CLI does.
+ * meters, the values of parser value sets, and the same errors, with the same
+ * file and line. The in-process load starts no Thrift server, the CLI does.
  */
 class FlowTableEquivalenceTestCase : public TestCase
 {
@@ -264,10 +282,11 @@ class FlowTableValidKeyTestCase : public TestCase
 
 /**
  * \ingroup p4sim-tests
- * A file with a command that the loader does not run, or with a value at
- * which the CLI ends (an IPv4 byte above 255, a table_modify without action
- * data, a node handle that is no number, an indirect entry with a key field
- * too few), goes to the CLI as a whole, with a warning that names the command:
+ * A file with a command that the loader does not run (mc_dump), or with a
+ * value at which the CLI ends (an IPv4 byte above 255, a table_modify without
+ * action data, a node handle that is no number, an indirect entry with a key
+ * field too few, the entry of a keyless table, a CRC parameter that is no
+ * number), goes to the CLI as a whole, with a warning that names the command:
  * the switch is the same as with FlowTableLoader Cli, also where the CLI stops
  * and skips the rest. So does a queue command for the pipeline core, which has
  * no egress queues: the CLI's calls change nothing there. The warning comes
@@ -289,10 +308,22 @@ class FlowTableFallbackTestCase : public TestCase
         std::string json = CreateDataDirFilename("p4src/flow_table/flow_table_v1model.json");
         // (the command, P4SwitchArch, the flow table)
         const std::vector<std::tuple<std::string, uint32_t, std::string>> cases = {
-            {"table_num_entries",
+            {"mc_dump",
              P4SWITCH_ARCH_V1MODEL,
              "table_add t_lpm forward 10.0.0.0/8 => 1\n"
-             "table_num_entries MyIngress.t_lpm\n"
+             "mc_dump\n"
+             "table_add t_lpm forward 10.1.0.0/16 => 2\n"},
+            // BMv2 gives the default entry for an empty key, which the CLI cannot print
+            {"table_dump_entry_from_key",
+             P4SWITCH_ARCH_V1MODEL,
+             "table_add t_lpm forward 10.0.0.0/8 => 1\n"
+             "table_dump_entry_from_key t_keyless\n"
+             "table_add t_lpm forward 10.1.0.0/16 => 2\n"},
+            // hex_to_i16() lets the ValueError of int() through
+            {"set_crc16_parameters",
+             P4SWITCH_ARCH_V1MODEL,
+             "table_add t_lpm forward 10.0.0.0/8 => 1\n"
+             "set_crc16_parameters calc 0x8005 x 0 true true\n"
              "table_add t_lpm forward 10.1.0.0/16 => 2\n"},
             {"table_add",
              P4SWITCH_ARCH_V1MODEL,
@@ -403,10 +434,70 @@ class FlowTableCliEndsTestCase : public TestCase
 
 /**
  * \ingroup p4sim-tests
+ * pvs_add and pvs_remove of values of 16 and 12 bits, which BMv2 1.15.8's CLI
+ * sends with a byte too many (Python 3 divides (bitwidth + 7) / 8 as floats),
+ * at which BMv2 stops on an assertion: the loader sends the bytes that BMv2
+ * expects, zeros for a value below zero (as the CLI's int_to_bytes()), and
+ * the CLI's errors.
+ */
+class FlowTableParserValueSetTestCase : public TestCase
+{
+  public:
+    FlowTableParserValueSetTestCase()
+        : TestCase("v1model: values of parser value sets of 16 and 12 bits")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        std::string json = CreateDataDirFilename("p4src/flow_table/flow_table_v1model.json");
+        std::string flowTable = CreateTempDirFilename("flowtable_pvs.txt");
+        WriteFile(flowTable,
+                  "pvs_add MyParser.pvs_type 0x9100\n"
+                  "pvs_add pvs_type 0x8100\n"
+                  "pvs_add MyParser.pvs_type 0x8100\n"
+                  "pvs_add MyParser.pvs_type -1\n"
+                  "pvs_add MyParser.pvs_type 65535\n"
+                  "pvs_remove MyParser.pvs_type 0x8100\n"
+                  "pvs_add MyParser.pvs_vid 0xabc\n"
+                  "pvs_add MyParser.pvs_vid 0x1000\n"
+                  "pvs_add MyParser.pvs_vid 1\n");
+        Loaded loaded = Load(P4SWITCH_ARCH_V1MODEL, json, flowTable, "Auto");
+        NS_TEST_EXPECT_MSG_EQ(loaded.thrift, false, "The file went to the CLI");
+        // -1 is 0000, apart from 65535
+        NS_TEST_EXPECT_MSG_NE(loaded.dump.find(
+                                  "parser value set MyParser.pvs_type 0 0000 9100 ffff\n"),
+                              std::string::npos,
+                              "Wrong values:\n"
+                                  << loaded.dump);
+        NS_TEST_EXPECT_MSG_NE(loaded.dump.find("parser value set MyParser.pvs_vid 0 0001 0abc\n"),
+                              std::string::npos,
+                              "Wrong values:\n"
+                                  << loaded.dump);
+        NS_TEST_EXPECT_MSG_EQ(loaded.errors,
+                              flowTable + ":2: pvs_add pvs_type 0x8100\n" +
+                                  "    Invalid parser value set operation "
+                                  "(INVALID_PARSE_VSET_NAME)\n" +
+                                  flowTable + ":8: pvs_add MyParser.pvs_vid 0x1000\n" +
+                                  "    Error: Input is too large, it should fit within 12 bits\n",
+                              "Wrong errors");
+    }
+
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
  * reset_state (P4RuntimeApi::ResetState()) clears what a flow table set, also
  * the multicast groups, nodes and LAGs of the packet replication engine and
  * the members and groups of action profiles: the switch is then the same as
- * one without a flow table. Mirroring sessions stay, as in simple_switch.
+ * one without a flow table. Mirroring sessions and the values of parser value
+ * sets stay, as in simple_switch (BMv2's reset_state keeps them).
  */
 class FlowTableResetTestCase : public TestCase
 {
@@ -445,11 +536,22 @@ class FlowTableResetTestCase : public TestCase
         NS_TEST_EXPECT_MSG_EQ(Multicast(loaded.sw),
                               Multicast(fresh.sw),
                               "reset_state left multicast groups, nodes or LAGs");
-        NS_TEST_EXPECT_MSG_EQ(
-            FirstDifference(WithoutLines(DumpSwitch(*loaded.sw->GetCore()), "mirroring "),
-                            WithoutLines(fresh.dump, "mirroring ")),
-            "",
-            "After reset_state the switch differs from one without a flow table");
+        auto withoutKept = [](const std::string& dump) {
+            return WithoutLines(WithoutLines(dump, "mirroring "), "parser value set ");
+        };
+        NS_TEST_EXPECT_MSG_EQ(FirstDifference(withoutKept(DumpSwitch(*loaded.sw->GetCore())),
+                                              withoutKept(fresh.dump)),
+                              "",
+                              "After reset_state the switch differs from one without a flow table");
+        // The mirroring sessions and the values of the parser value sets stay
+        for (const std::string prefix : {"mirroring ", "parser value set MyParser.pvs_port "})
+        {
+            const std::string before = OnlyLines(loaded.dump, prefix);
+            NS_TEST_EXPECT_MSG_NE(before, "", "The flow table set no " << prefix);
+            NS_TEST_EXPECT_MSG_EQ(OnlyLines(DumpSwitch(*loaded.sw->GetCore()), prefix),
+                                  before,
+                                  "reset_state did not keep " << prefix);
+        }
 
         // BMv2 keeps the handles of the selector groups through reset_state, so
         // a new group got a handle that BMv2 no longer held; P4SwitchCore
@@ -541,6 +643,17 @@ class P4FlowTableLoaderTestSuite : public TestSuite
                                              v1modelTable,
                                              {"set_queue_"}),
             P4SIM_TEST_QUICK);
+        const std::string resetTable = "p4src/flow_table/flowtable_v1model_reset.txt";
+        AddTestCase(new FlowTableEquivalenceTestCase("v1model: reset_state in a flow table",
+                                                     P4SWITCH_ARCH_V1MODEL,
+                                                     v1model,
+                                                     resetTable),
+                    P4SIM_TEST_QUICK);
+        AddTestCase(new FlowTableEquivalenceTestCase("pipeline core: reset_state in a flow table",
+                                                     P4SWITCH_ARCH_PIPELINE,
+                                                     v1model,
+                                                     resetTable),
+                    P4SIM_TEST_QUICK);
         AddTestCase(new FlowTableEquivalenceTestCase("PSA: tables, multicast, mirroring, queues",
                                                      P4SWITCH_ARCH_PSA,
                                                      "p4src/egress_ports/egress_ports_psa.json",
@@ -557,6 +670,7 @@ class P4FlowTableLoaderTestSuite : public TestSuite
                                                      "p4src/flow_table/flowtable_pna.txt"),
                     P4SIM_TEST_QUICK);
         AddTestCase(new FlowTableValidKeyTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new FlowTableParserValueSetTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new FlowTableFallbackTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new FlowTableCliEndsTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new FlowTableResetTestCase("v1model: reset_state", P4SWITCH_ARCH_V1MODEL),

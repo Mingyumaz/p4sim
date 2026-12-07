@@ -54,11 +54,22 @@ class P4SwitchCore;
  *   act_prof_modify_member, act_prof_delete_member, act_prof_create_group,
  *   act_prof_delete_group, act_prof_add_member_to_group,
  *   act_prof_remove_member_from_group;
+ * - their deprecated forms, which name an indirect table instead of its
+ *   action profile: table_indirect_create_member, table_indirect_modify_member,
+ *   table_indirect_delete_member, table_indirect_create_group,
+ *   table_indirect_delete_group, table_indirect_add_member_to_group,
+ *   table_indirect_remove_member_from_group;
  * - indirect tables: table_indirect_add, table_indirect_add_with_group,
  *   table_indirect_delete, table_indirect_set_default,
  *   table_indirect_set_default_with_group, table_indirect_reset_default;
  * - meters, counters and registers: meter_set_rates, meter_array_set_rates,
  *   counter_write, counter_reset, register_write, register_reset;
+ * - parser value sets: pvs_add, pvs_remove, pvs_clear; custom CRCs:
+ *   set_crc16_parameters, set_crc32_parameters; reset_state. pvs_add and
+ *   pvs_remove send the value in the bytes that BMv2 expects: BMv2 1.15.8's
+ *   CLI sends a byte more unless the width is 8n+1 (Python 3 divides
+ *   (bitwidth + 7) / 8 as floats), and BMv2 stops on an assertion (a file
+ *   that the CLI runs as a whole still meets the bug);
  * - on v1model, PSA and the pipeline core, the packet replication engine:
  *   mc_mgrp_create, mc_mgrp_destroy, mc_node_create, mc_node_update,
  *   mc_node_associate, mc_node_dissociate, mc_node_destroy,
@@ -66,11 +77,25 @@ class P4SwitchCore;
  * - on v1model and PSA set_queue_depth and set_queue_rate, on v1model and the
  *   pipeline core mirroring_delete.
  *
- * Parse() reads the whole file first: if a line holds another command (such
- * as the ones that only print, reset_state, or the multicast commands of PNA,
- * which bm_CLI cannot run either), or anything that the CLI would not survive
- * (it stops there and skips the rest of the file), Parse() names it and the
- * caller runs the whole file in the CLI instead, so that nothing changes.
+ * The CLI's output is not kept, only its errors (P4SwitchCore), so for the
+ * commands that only read and print the loader makes the calls that can fail
+ * and reports their errors: table_num_entries, table_dump, table_dump_entry,
+ * table_dump_entry_from_key, table_dump_member, table_dump_group,
+ * act_prof_dump, act_prof_dump_member, act_prof_dump_group, counter_read,
+ * register_read, meter_get_rates, pvs_get, show_tables, show_actions,
+ * show_pvs, show_ports, switch_info, table_info, table_show_actions, greet;
+ * on v1model, PSA and the pipeline core get_time_elapsed and
+ * get_time_since_epoch, on v1model and the pipeline core mirroring_get. A
+ * command that the CLI does not know gets its "*** Unknown syntax" line.
+ *
+ * Parse() reads the whole file first: if a line holds another command (help,
+ * shell, EOF, load_new_config_file, swap_configs, port_add, port_remove,
+ * write_config_to_file, serialize_state, set_toeplitz_hash_key, mc_dump, on
+ * PSA mirroring_get, the multicast commands of PNA, which bm_CLI cannot run
+ * either), or anything that
+ * the CLI would not survive (it stops there and skips the rest of the file),
+ * Parse() names it and the caller runs the whole file in the CLI instead, so
+ * that nothing changes.
  */
 class P4FlowTableLoader
 {
