@@ -68,7 +68,8 @@ class P4SwitchCore;
  *   set_crc16_parameters, set_crc32_parameters; reset_state. pvs_add and
  *   pvs_remove send the value in the bytes that BMv2 expects: BMv2 1.15.8's
  *   CLI sends a byte more unless the width is 8n+1 (Python 3 divides
- *   (bitwidth + 7) / 8 as floats), and BMv2 stops on an assertion;
+ *   (bitwidth + 7) / 8 as floats), and BMv2 stops on an assertion (a file
+ *   that the CLI runs as a whole still meets the bug);
  * - on v1model, PSA and the pipeline core, the packet replication engine:
  *   mc_mgrp_create, mc_mgrp_destroy, mc_node_create, mc_node_update,
  *   mc_node_associate, mc_node_dissociate, mc_node_destroy,
@@ -95,8 +96,9 @@ class P4SwitchCore;
  *
  * Parse() reads the whole file first: if a line holds another command (help,
  * shell, EOF, load_new_config_file, swap_configs, port_add, port_remove,
- * write_config_to_file, serialize_state, set_toeplitz_hash_key, mc_dump, the
- * multicast commands of PNA, which bm_CLI cannot run either), or anything that
+ * write_config_to_file, serialize_state, set_toeplitz_hash_key, mc_dump, on
+ * PSA mirroring_get, the multicast commands of PNA, which bm_CLI cannot run
+ * either), or anything that
  * the CLI would not survive (it stops there and skips the rest of the file),
  * Parse() names it and the caller runs the whole file in the CLI instead, so
  * that nothing changes.

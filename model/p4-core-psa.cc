@@ -629,15 +629,16 @@ P4CorePsa::EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet
     {
         // The class of service that the egress gets (the ingress's, 0 for a
         // clone) is the queue, so strict priority serves the highest class first
-        const uint64_t cos = p.egCos.In(phv).get<uint64_t>();
+        uint64_t cos = p.egCos.In(phv).get<uint64_t>();
         if (cos >= m_nbQueuesPerPort)
         {
+            // The PSA specification: a class that is not supported becomes
+            // class 0, also for the egress
             WarnOnce("class_of_service " + std::to_string(cos) + " has no queue (" +
                      std::to_string(m_nbQueuesPerPort) +
-                     " per port, ClassOfServiceQueues): its packets are dropped");
-            packet.reset();
-            CheckPendingSwap(); // the switch may hold no packet now
-            return;
+                     " per port, ClassOfServiceQueues): its packets get class 0");
+            cos = 0;
+            p.egCos.In(phv).set(0);
         }
         meta.priority = static_cast<uint32_t>(cos);
     }

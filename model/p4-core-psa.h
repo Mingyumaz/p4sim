@@ -138,7 +138,8 @@ class P4CorePsa : public P4SwitchCore
      * ClassOfServiceQueues attribute of P4SwitchNetDevice)
      * @param enable if true, a packet goes to the queue of its
      *        psa_egress_input_metadata.class_of_service (the ingress's class; 0
-     *        for a clone), and a class without a queue drops it, with a warning;
+     *        for a clone), and a class without a queue becomes class 0, as the
+     *        PSA specification says, with a warning;
      *        if false (the default), as in psa_switch, all packets of a port
      *        share one queue
      */

@@ -272,8 +272,8 @@ P4SwitchNetDevice::GetTypeId()
                           "the output queue, as the PSA specification allows: class c goes "
                           "to queue c of its port, so the default scheduler serves the "
                           "highest class first. A clone has class 0; a class without a queue "
-                          "(8 or more) drops the packet, with a warning. It needs the default "
-                          "QueueScheduler. "
+                          "(8 or more) gets class 0, as the specification says, with a "
+                          "warning. It needs the default QueueScheduler. "
                           "False (the default): as BMv2's psa_switch, the class only goes to "
                           "the egress, and all packets of a port share one queue.",
                           BooleanValue(false),
