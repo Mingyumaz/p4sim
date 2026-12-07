@@ -227,6 +227,8 @@ class P4TrafficManager : public Object
      * that signal does the Traffic Manager count the frame as transmitted and
      * release the port to serve the next frame.  This decouples "which packet
      * goes next" (the TM's decision) from "when the wire is free" (the PHY's).
+     * (The v1model core with a transfer buffer reports TRANSMITTED earlier,
+     * as soon as the port can take its next frame; see doc/traffic-manager.md.)
      *
      * No-op unless the port has a frame in flight in completion-driven mode.
      *

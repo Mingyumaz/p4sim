@@ -503,17 +503,24 @@ P4CoreV1model::TransmitterFree(uint32_t port)
 void
 P4CoreV1model::SendOrBuffer(uint32_t port, TransferFrame&& frame)
 {
-    m_transferBuffers[port].push_back(std::move(frame));
+    std::deque<TransferFrame>& buffer = m_transferBuffers[port];
+    buffer.push_back(std::move(frame));
     if (TransmitterFree(port))
     {
-        TransmitNext(port);
+        const bool alone = buffer.size() == 1; // the frame itself leaves now
+        if (!TransmitNext(port) && alone && m_tmFrameInBuffer.erase(port) > 0)
+        {
+            // The device refused the TM's frame at once: the TM counts it as
+            // dropped, as without a transfer buffer
+            ScheduleTmNotifyTxDone(port, Time(0), TmTxOutcome::DROPPED);
+        }
     }
     // With a transfer buffer, the port can take its next packet while it sends
     ScheduleEgressIfNeeded(port);
     ReleaseTmFrame(port);
 }
 
-void
+bool
 P4CoreV1model::TransmitNext(uint32_t port)
 {
     std::deque<TransferFrame>& buffer = m_transferBuffers[port];
@@ -533,7 +540,9 @@ P4CoreV1model::TransmitNext(uint32_t port)
     {
         // Dropped by the device: nothing is on the wire, free the port.
         pstate.txCompleteEvent = Simulator::ScheduleNow(&P4CoreV1model::PortTxComplete, this, port);
+        return false;
     }
+    return true;
 }
 
 void
