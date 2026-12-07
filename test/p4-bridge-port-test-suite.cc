@@ -578,16 +578,21 @@ BridgePortSyncDropTestCase::DoRun()
  * A bridge port whose device's link is down (a LinkDownDevice). Host 0 sends 3
  * frames to host 1 while the link is down: the switch drops them (MacTxDrop)
  * without handing them to the device, and the port stays free, so host 1 gets
- * the 3 frames that host 0 sends after the link is up again.
+ * the 3 frames that host 0 sends after the link is up again. The traffic
+ * manager counts the 3 dropped frames as dropped, also with a transfer buffer,
+ * where the device refuses each frame as soon as it enters the empty buffer.
  */
 class BridgePortLinkDownTestCase : public TestCase
 {
   public:
     /// \param voq EnableVoqFabric (v1model)
-    explicit BridgePortLinkDownTestCase(bool voq)
+    /// \param buffer TransferBufferSize
+    explicit BridgePortLinkDownTestCase(bool voq, uint32_t buffer = 0)
         : TestCase(std::string(voq ? "v1model, VOQ fabric" : "v1model") +
+                   (buffer > 0 ? ", transfer buffer" : "") +
                    ": a bridge port whose link is down drops its frames and stays free"),
-          m_voq(voq)
+          m_voq(voq),
+          m_buffer(buffer)
     {
     }
 
@@ -612,7 +617,8 @@ class BridgePortLinkDownTestCase : public TestCase
         m_host0->Send(Create<Packet>(PAYLOAD), Mac48Address("00:00:00:00:00:01"), 0x88b5);
     }
 
-    bool m_voq; ///< EnableVoqFabric
+    bool m_voq;        ///< EnableVoqFabric
+    uint32_t m_buffer; ///< TransferBufferSize
     Ptr<SwitchedEthernetHostDevice> m_host0;
     uint32_t m_received{0}; ///< frames host 1 received
 };
@@ -631,6 +637,7 @@ BridgePortLinkDownTestCase::DoRun()
         StringValue(CreateDataDirFilename("p4src/egress_ports/egress_ports_v1model.json")));
     sw->SetAttribute("FlowTablePath", StringValue(""));
     sw->SetAttribute("EnableVoqFabric", BooleanValue(m_voq));
+    sw->SetAttribute("TransferBufferSize", UintegerValue(m_buffer));
     switchNode->AddDevice(sw);
 
     Ptr<SwitchedEthernetChannel> channel = CreateObject<SwitchedEthernetChannel>();
@@ -999,6 +1006,7 @@ static class P4BridgePortTestSuite : public TestSuite
         AddTestCase(new BridgePortSyncDropTestCase(true), P4SIM_TEST_QUICK);
         AddTestCase(new BridgePortLinkDownTestCase(false), P4SIM_TEST_QUICK);
         AddTestCase(new BridgePortLinkDownTestCase(true), P4SIM_TEST_QUICK);
+        AddTestCase(new BridgePortLinkDownTestCase(true, 2), P4SIM_TEST_QUICK);
         AddTestCase(new BridgePortCsmaDetachedTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new BridgePortRefusedTestCase(), P4SIM_TEST_QUICK);
     }

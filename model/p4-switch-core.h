@@ -297,9 +297,9 @@ class P4SwitchCore : public bm::Switch
      * before it. So the backlog of a congested port stays in the egress queues,
      * where the priorities are applied, and a frame in the transfer buffer is not
      * overtaken any more. The transfer buffer never drops. With 0, a port takes
-     * its next packet only when it is idle. v1model (without the VOQ traffic
-     * manager) and PSA; PNA and the pipeline core have no egress queues and do
-     * not use it.
+     * its next packet only when it is idle. v1model (with the VOQ traffic
+     * manager too, which then hands the port its next frame) and PSA; PNA and
+     * the pipeline core have no egress queues and do not use it.
      */
     void SetTransferBufferSize(uint32_t frames);
 

@@ -15,13 +15,18 @@
  * - The egress drops every second frame (p4src/drop), on a bridge port: a
  *   dropped packet does not free the port while it sends, so the frames wait in
  *   the transfer buffer and not in the port's device.
+ * - With EnableVoqFabric (v1model), the traffic manager hands a port its next
+ *   frame on the same terms: the three cases again, and the traffic manager
+ *   counts the frames that reach the wire.
  */
 
 #include "ns3/core-module.h"
 #include "ns3/eth-net-device.h"
 #include "ns3/network-module.h"
+#include "ns3/p4-core-v1model.h"
 #include "ns3/p4-switch-core.h"
 #include "ns3/p4-switch-net-device.h"
+#include "ns3/p4-traffic-manager.h"
 #include "ns3/p4sim-ns3-compat.h"
 #include "ns3/switched-ethernet-channel.h"
 #include "ns3/test.h"
@@ -92,12 +97,14 @@ struct Network
  * \param json the P4 program
  * \param bufferSize TransferBufferSize; 0 leaves the attribute at its default
  * \param arrivals where the receiver records its frames
+ * \param voq EnableVoqFabric (v1model)
  */
 Network
 BuildNetwork(uint32_t arch,
              const std::string& json,
              uint32_t bufferSize,
-             std::vector<Arrival>* arrivals)
+             std::vector<Arrival>* arrivals,
+             bool voq)
 {
     Network net;
     Ptr<Node> switchNode = CreateObject<Node>();
@@ -109,6 +116,7 @@ BuildNetwork(uint32_t arch,
     {
         net.sw->SetAttribute("TransferBufferSize", UintegerValue(bufferSize));
     }
+    net.sw->SetAttribute("EnableVoqFabric", BooleanValue(voq));
     switchNode->AddDevice(net.sw);
 
     const char* macs[] = {"00:00:00:00:00:10", "00:00:00:00:00:01"};
@@ -152,6 +160,21 @@ BackToBack(const std::vector<Arrival>& arrivals)
     return true;
 }
 
+/// The frames that the traffic manager counted as transmitted (EnableVoqFabric)
+uint64_t
+TmTransmitted(Ptr<P4SwitchNetDevice> sw)
+{
+    auto core = dynamic_cast<P4CoreV1model*>(sw->GetCore());
+    return core->GetTrafficManager()->GetStats().totalTransmitted;
+}
+
+/// " with EnableVoqFabric" or nothing
+std::string
+VoqName(bool voq)
+{
+    return voq ? " with EnableVoqFabric" : "";
+}
+
 } // namespace
 
 /**
@@ -167,13 +190,18 @@ class TransferBufferOccupancyTestCase : public TestCase
      * \param archName "v1model" or "psa"
      * \param arch P4SwitchArch
      * \param size TransferBufferSize; 0 leaves the attribute at its default
+     * \param voq EnableVoqFabric (v1model)
      */
-    TransferBufferOccupancyTestCase(const std::string& archName, uint32_t arch, uint32_t size)
-        : TestCase(archName + ": a congested port holds " + std::to_string(size) +
+    TransferBufferOccupancyTestCase(const std::string& archName,
+                                    uint32_t arch,
+                                    uint32_t size,
+                                    bool voq = false)
+        : TestCase(archName + VoqName(voq) + ": a congested port holds " + std::to_string(size) +
                    " frames in its transfer buffer" + (size == 0 ? " (default)" : "")),
           m_archName(archName),
           m_arch(arch),
-          m_size(size)
+          m_size(size),
+          m_voq(voq)
     {
     }
 
@@ -186,7 +214,8 @@ class TransferBufferOccupancyTestCase : public TestCase
             m_arch,
             CreateDataDirFilename("p4src/egress_ports/egress_ports_" + m_archName + ".json"),
             m_size,
-            &arrivals);
+            &arrivals,
+            m_voq);
         NS_TEST_EXPECT_MSG_EQ(net.sw->GetCore()->GetTransferBufferSize(),
                               m_size,
                               "The core has the wrong TransferBufferSize");
@@ -214,6 +243,12 @@ class TransferBufferOccupancyTestCase : public TestCase
         NS_TEST_EXPECT_MSG_EQ(net.sw->GetCore()->GetTransferBufferLength(1),
                               0,
                               "Frames left in the transfer buffer");
+        if (m_voq)
+        {
+            NS_TEST_EXPECT_MSG_EQ(TmTransmitted(net.sw),
+                                  nFrames,
+                                  "The traffic manager did not count every frame");
+        }
     }
 
     void DoTeardown() override
@@ -224,6 +259,7 @@ class TransferBufferOccupancyTestCase : public TestCase
     std::string m_archName; ///< "v1model" or "psa"
     uint32_t m_arch;        ///< P4SwitchArch
     uint32_t m_size;        ///< TransferBufferSize
+    bool m_voq;             ///< EnableVoqFabric
 };
 
 /**
@@ -237,12 +273,16 @@ class TransferBufferOccupancyTestCase : public TestCase
 class TransferBufferPriorityTestCase : public TestCase
 {
   public:
-    /// \param size TransferBufferSize
-    explicit TransferBufferPriorityTestCase(uint32_t size)
-        : TestCase("v1model: with a transfer buffer of " + std::to_string(size) +
-                   " frames, a high-priority frame leaves " + std::to_string(size) +
-                   " frames later"),
-          m_size(size)
+    /**
+     * \param size TransferBufferSize
+     * \param voq EnableVoqFabric
+     */
+    TransferBufferPriorityTestCase(uint32_t size, bool voq)
+        : TestCase("v1model" + VoqName(voq) + ": with a transfer buffer of " +
+                   std::to_string(size) + " frames, a high-priority frame leaves " +
+                   std::to_string(size) + " frames later"),
+          m_size(size),
+          m_voq(voq)
     {
     }
 
@@ -254,7 +294,8 @@ class TransferBufferPriorityTestCase : public TestCase
         Network net = BuildNetwork(P4SWITCH_ARCH_V1MODEL,
                                    CreateDataDirFilename("p4src/priority/priority_v1model.json"),
                                    m_size,
-                                   &arrivals);
+                                   &arrivals,
+                                   m_voq);
         // Lk has k bytes more than PAYLOAD, priority 0 (EtherType 0x9000); H has
         // priority 7 (0x9007)
         for (uint32_t k = 1; k <= 6; k++)
@@ -301,6 +342,7 @@ class TransferBufferPriorityTestCase : public TestCase
     }
 
     uint32_t m_size; ///< TransferBufferSize
+    bool m_voq;      ///< EnableVoqFabric
 };
 
 /**
@@ -315,8 +357,11 @@ class TransferBufferPriorityTestCase : public TestCase
 class TransferBufferEgressDropTestCase : public TestCase
 {
   public:
-    TransferBufferEgressDropTestCase()
-        : TestCase("v1model: a packet dropped by the egress does not free a sending port")
+    /// \param voq EnableVoqFabric
+    explicit TransferBufferEgressDropTestCase(bool voq)
+        : TestCase("v1model" + VoqName(voq) +
+                   ": a packet dropped by the egress does not free a sending port"),
+          m_voq(voq)
     {
     }
 
@@ -332,6 +377,7 @@ class TransferBufferEgressDropTestCase : public TestCase
                          StringValue(CreateDataDirFilename("p4src/drop/drop_v1model.json")));
         sw->SetAttribute("FlowTablePath", StringValue(""));
         sw->SetAttribute("TransferBufferSize", UintegerValue(2));
+        sw->SetAttribute("EnableVoqFabric", BooleanValue(m_voq));
         switchNode->AddDevice(sw);
         std::vector<Ptr<SimpleNetDevice>> hosts;
         for (uint32_t i = 0; i < 2; i++)
@@ -380,6 +426,12 @@ class TransferBufferEgressDropTestCase : public TestCase
             true,
             "Cannot read MyEgress.egress_frames");
         NS_TEST_EXPECT_MSG_EQ(value.get<uint32_t>(), nFrames, "The egress did not see every frame");
+        if (m_voq)
+        {
+            NS_TEST_EXPECT_MSG_EQ(TmTransmitted(sw),
+                                  nFrames / 2,
+                                  "The traffic manager did not count the frames that left");
+        }
     }
 
     void DoTeardown() override
@@ -405,6 +457,8 @@ class TransferBufferEgressDropTestCase : public TestCase
         (*received)++;
         return true;
     }
+
+    bool m_voq; ///< EnableVoqFabric
 };
 
 /**
@@ -423,11 +477,17 @@ static class P4TransferBufferTestSuite : public TestSuite
                         P4SIM_TEST_QUICK);
             AddTestCase(new TransferBufferOccupancyTestCase("psa", P4SWITCH_ARCH_PSA, size),
                         P4SIM_TEST_QUICK);
+            AddTestCase(
+                new TransferBufferOccupancyTestCase("v1model", P4SWITCH_ARCH_V1MODEL, size, true),
+                P4SIM_TEST_QUICK);
         }
-        for (uint32_t size : {0, 1, 2})
+        for (bool voq : {false, true})
         {
-            AddTestCase(new TransferBufferPriorityTestCase(size), P4SIM_TEST_QUICK);
+            for (uint32_t size : {0, 1, 2})
+            {
+                AddTestCase(new TransferBufferPriorityTestCase(size, voq), P4SIM_TEST_QUICK);
+            }
+            AddTestCase(new TransferBufferEgressDropTestCase(voq), P4SIM_TEST_QUICK);
         }
-        AddTestCase(new TransferBufferEgressDropTestCase(), P4SIM_TEST_QUICK);
     }
 } g_p4TransferBufferTestSuite;

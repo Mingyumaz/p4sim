@@ -72,7 +72,9 @@ simulation. The attributes of `P4SwitchNetDevice` set the timing:
   change the throughput.
 - **`TransferBufferSize`** stands for the port queue after the egress of a
   hardware switch (v1model and PSA): a port takes packets from the output queues
-  while this buffer has room, and they pass the egress then. A frame in the
+  (with `EnableVoqFabric`, from the traffic manager,
+  [traffic-manager.md](traffic-manager.md)) while this buffer has room, and they
+  pass the egress then. A frame in the
   buffer is not overtaken any more: a high-priority packet that arrives later
   waits behind it. The backlog of a congested port stays in the output queues,
   where the priorities apply, and `enq_qdepth`/`deq_qdepth` count only those. On

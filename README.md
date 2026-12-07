@@ -129,7 +129,7 @@ The P4 program and its flow tables define the forwarding; the P4 program sees ev
 | `InputBufferSizeLow` | v1model and PSA: input buffer for the packets received on the ports, in packets (PNA: 1024) |
 | `InputBufferSizeHigh` | v1model: input buffer for resubmitted and recirculated packets, served first |
 | `QueueBufferSize` | Each output queue, in packets: per port and priority (v1model, PSA), or per port (PNA) |
-| `TransferBufferSize` | Frames a port holds after the egress pipeline, besides the one it sends (the hardware port queue); 0 (default) = none. v1model and PSA, not with `EnableVoqFabric` |
+| `TransferBufferSize` | Frames a port holds after the egress pipeline, besides the one it sends (the hardware port queue); 0 (default) = none. v1model (also with `EnableVoqFabric`) and PSA |
 | `EnableVoqFabric` | v1model: use the VOQ + fabric traffic manager instead of the output queues ([doc/traffic-manager.md](doc/traffic-manager.md)) |
 | `QueueScheduler` | v1model and PSA: the output queues and the scheduler that picks the next packet of a port, by type and attributes; default `ns3::P4StrictPriorityScheduler`, eight priority queues per port as in BMv2; `ns3::P4PifoScheduler`, one PIFO per port that sends the smallest rank first, a rank that the P4 program computes; `ns3::P4PifoTreeScheduler`, a PIFO tree per port for hierarchical scheduling and shaping, with a token bucket and a backlog limit per node (`NodeRates`, `NodeLimits`) ([doc/switch.md](doc/switch.md#queue-schedulers)) |
 | `EnableSwap` | Allow swapping the P4 program at run time (`load_new_config` and `swap_configs` of the runtime CLI, or `P4Controller`). The swap waits until the switch holds no packet (PNA: except those in its output queues) |

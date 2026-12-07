@@ -77,6 +77,20 @@ frame and serve the next one of that port:
 So `totalTransmitted` counts only frames that reached the wire. Buffer release,
 queueing delays and the `EgressDequeue` trace happen at the dequeue.
 
+**With a transfer buffer** (`TransferBufferSize` of the switch, 0 by default),
+the frame waits after the egress pipeline in the port's transfer buffer, as on
+the output-queue path, and the core reports `TRANSMITTED` as soon as the port
+can take its next frame: at once if the port is idle or the buffer has room,
+otherwise when a frame leaves the buffer for the wire. So the TM hands a busy
+port up to `TransferBufferSize` frames ahead; the backlog stays in the TM's
+egress queues, where the priorities apply. A frame that the port's device
+refuses as soon as it enters the empty buffer is `DROPPED`, as without the
+buffer. Otherwise the TM counts the frame before it reaches the wire, up to
+`TransferBufferSize` + 1 frames per port ahead, and its delays do not contain
+the wait in the buffer. The buffer never drops, but if the device refuses or
+gives up a frame that waited there, only the switch's `MacTxDrop` or the
+device's own trace (such as `PhyTxDrop`) shows it.
+
 ## 3. Enabling the TM
 
 ```cpp
@@ -127,7 +141,7 @@ applies on this path; the three delays above are the TM's own and add to it.
 | `totalVoqEnqueued` | accepted into a VOQ |
 | `totalMovedToEgress` | moved from a VOQ to an egress queue by the fabric |
 | `totalEgressEnqueued` | accepted into an egress queue |
-| `totalTransmitted` | put on the wire (counted after the transmission) |
+| `totalTransmitted` | put on the wire (counted after the transmission; with a transfer buffer when the port can take the next frame, see section 2) |
 | `totalRecirculated` | recirculated after the egress dequeue |
 | `totalDropped` | dropped for any reason |
 | `dropsByReason[6]` | drops per `TmDropReason` |
