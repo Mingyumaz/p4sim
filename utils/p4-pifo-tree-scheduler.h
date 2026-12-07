@@ -73,7 +73,9 @@ namespace ns3
  * references reach the bucket in that order too (no ShapingFields time holds
  * them and no node below has a rate). Each port's tree has its own buckets and
  * limits, the same at every port unless one names its port ("2/a:50Mbps");
- * SetNodeRate() and SetNodeLimit() change them during the simulation.
+ * SetNodeRate() and SetNodeLimit() change them during the simulation, also
+ * SetNodeRates() and SetNodeLimits() with the text of the attributes, which the
+ * flow-table commands set_node_rate and set_node_limit run.
  *
  * Each tree holds QueueBufferSize packets, for the whole port, the waiting ones
  * too; a full tree, or a leaf that does not exist, drops the arriving packet.
@@ -181,6 +183,29 @@ class P4PifoTreeScheduler : public P4QueueScheduler
     /// \return the limit of the node at \p port; 0: none
     size_t GetNodeLimit(uint32_t port, const std::string& node) const;
 
+    /**
+     * \brief Set token buckets from a text as NodeRates has it, also during
+     * the simulation (the flow-table command set_node_rate): each
+     * "[port/]node:rate[:burst]" as SetNodeRate() for that port or for every
+     * port; rate 0 removes the bucket. As in NodeRates, a port's own bucket
+     * wins over the node's for every port in the same text, whatever their
+     * order. If the text has a mistake, nothing changes.
+     * \param text the buckets, separated by commas, such as "a:30Mbps:3000,2/b:0"
+     * \return empty, or what is wrong with the text
+     */
+    std::string SetNodeRates(const std::string& text);
+
+    /**
+     * \brief Set backlog limits from a text as NodeLimits has it, also during
+     * the simulation (the flow-table command set_node_limit): each
+     * "[port/]node:packets" as SetNodeLimit(); 0 removes the limit. A port's
+     * own limit wins, as in SetNodeRates(). If the text has a mistake, nothing
+     * changes.
+     * \param text the limits, separated by commas, such as "a:32,1/a:0"
+     * \return empty, or what is wrong with the text
+     */
+    std::string SetNodeLimits(const std::string& text);
+
   protected:
     void DoDispose() override;
 
@@ -208,14 +233,20 @@ class P4PifoTreeScheduler : public P4QueueScheduler
     };
 
     /// \param text "[port/]node:rate[:burst],..."
-    /// \param where for messages
-    /// \return the token buckets; aborts on a mistake
-    std::vector<NodeRate> ParseNodeRates(const std::string& text, const std::string& where) const;
+    /// \param zero whether rate 0 (no bucket) is allowed
+    /// \param rates set to the token buckets
+    /// \return empty, or the first mistake of the text
+    std::string ParseNodeRates(const std::string& text,
+                               bool zero,
+                               std::vector<NodeRate>* rates) const;
 
     /// \param text "[port/]node:packets,..."
-    /// \param where for messages
-    /// \return the limits; aborts on a mistake
-    std::vector<NodeLimit> ParseNodeLimits(const std::string& text, const std::string& where) const;
+    /// \param zero whether 0 (no limit) is allowed
+    /// \param limits set to the limits
+    /// \return empty, or the first mistake of the text
+    std::string ParseNodeLimits(const std::string& text,
+                                bool zero,
+                                std::vector<NodeLimit>* limits) const;
 
     /// \param port a port
     /// \param node a node
@@ -232,6 +263,17 @@ class P4PifoTreeScheduler : public P4QueueScheduler
     /// \param function for the message
     /// \return its index; aborts if the tree has no such node
     uint32_t NodeIndex(const std::string& node, const std::string& function) const;
+
+    /// SetNodeRate() for every port, but the trees of the ports in \p except
+    /// keep their bucket (SetNodeRates() sets them next)
+    /// \param node a node
+    /// \param bitRate the rate in bit/s; 0: no bucket
+    /// \param burst the bucket in bytes
+    /// \param except ports whose tree is left alone
+    void SetAllPortsRate(uint32_t node,
+                         uint64_t bitRate,
+                         uint64_t burst,
+                         const std::set<size_t>& except);
 
     /// Tell the switch that the next packets of the ports with a tree may leave
     /// at other times
