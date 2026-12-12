@@ -12,6 +12,7 @@
 #include "ns3/p4sim-ns3-compat.h"
 #include "ns3/build-flowtable-helper.h"
 #include "ns3/fattree-topo-helper.h"
+#include "ns3/simulator.h"
 
 #include <fstream>
 #include <string>
@@ -178,6 +179,9 @@ public:
   P4TopologyReaderNodesTestCase () : TestCase ("A wrong topology file creates no node") {}
 
 private:
+  /// The nodes of the right file leave the NodeList with the simulator
+  void DoTeardown () override { Simulator::Destroy (); }
+
   void DoRun () override
   {
     const std::string links = "1 2 2\n1 h 0 s 1Gbps 1ms\n2 h 0 s 1Gbps 1ms\n";
