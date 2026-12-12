@@ -113,6 +113,58 @@ default the first free port from ``$P4SIM_THRIFT_PORT_BASE``, 9090), whose
 server starts with the attribute ``StartThriftServer`` or when a runtime CLI
 first runs on the switch.
 
+**Custom headers.**  A P4 program can define headers of its own, which |ns3|
+does not have.  ``CustomP2PNetDevice`` adds one, a ``CustomHeader`` (fields of
+1 to 64 bits, a layer and an operator), to the IPv4 packets with UDP or TCP for
+a destination port in [``CustomDstPortMin``, ``CustomDstPortMax``] (10000 to
+12000), and takes it off the frames it receives; other packets pass unchanged,
+so one device carries both.  The two devices of a link need the same header and
+port range (``SetCustomHeader()``, ``examples/p4-basic-tunnel.cc``).  Each
+header's protocol field names the next header: a field that named the header
+that the custom header now follows or replaces names the custom header (0xDC),
+and the custom header's protocol field (field 0, or the one that
+``CustomHeader::SetProtocolFieldNumber()`` chooses) holds what that field
+named.  The device writes it into each packet.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Layer and operator
+     - Frame (protocol field)
+     - Receiving device
+   * - 2 ``ADD_BEFORE``
+     - custom, Ethernet, IPv4
+     - takes the custom header off
+   * - 2 ``ADD_AFTER``, 3 ``ADD_BEFORE``
+     - Ethernet (0xDC), custom (0x0800), IPv4
+     - takes the custom header off
+   * - 2 ``REPLACE``
+     - custom (0x0800), IPv4
+     - takes the custom header off
+   * - 3 ``ADD_AFTER``, 4 ``ADD_BEFORE``
+     - Ethernet, IPv4 (0xDC), custom (17 or 6), UDP or TCP
+     - takes the custom header off
+   * - 3 ``REPLACE``
+     - Ethernet (0xDC), custom (17 or 6), UDP or TCP
+     - drops the frame
+   * - 4 ``ADD_AFTER``
+     - Ethernet, IPv4, UDP or TCP, custom
+     - takes the custom header off
+   * - 4 ``REPLACE``
+     - Ethernet, IPv4 (0xDC), custom
+     - drops the frame
+
+Where nothing names the custom header (layer 2 ``ADD_BEFORE`` and
+``REPLACE``, layer 4 ``ADD_AFTER``), the receiving device finds it by its own
+header and the destination port; a frame that begins with the custom header
+can go only to such a device, not to a switch port.  The IPv4 length counts the
+custom header, and on layer 4 ``ADD_AFTER`` the UDP length too; the UDP and TCP
+checksums stay those of the packet without it.  With ``ChecksumEnabled``, the
+device recomputes the checksum of an IPv4 header that it changes.  Only the
+first fragment of a datagram, which has the port, gets the custom header.  A
+dropped frame fires the trace source ``MacRxDrop`` of the device, and the first
+one a warning.
+
 The main classes are:
 
 * **Model** -- ``P4SwitchNetDevice``; ``P4SwitchCore`` and the cores
