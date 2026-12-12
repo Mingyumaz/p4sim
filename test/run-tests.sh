@@ -40,6 +40,14 @@ if [ -z "$suites" ] || [ -z "$examples" ]; then
     exit 1
 fi
 
+# p4-benchmark is always built, but its parallel modes need the matching module.
+benchmark="p4-benchmark --topo=fattree --k=4 --ports=mixed --linkDelay=1us --load=0.1 --packets=50"
+if grep -qs "'ns3-mtp'" .lock-ns3_*; then
+    examples+=$'\n'"$benchmark --threads=2"
+elif [ -n "$mpi_enabled" ]; then
+    examples+=$'\n'"$benchmark --mpi"
+fi
+
 log=$(mktemp) || exit 1
 scratch=$(mktemp -d) || exit 1
 trap 'rm -rf "$log" "$scratch"' EXIT

@@ -68,7 +68,9 @@ as root only with `OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1`.
 `run-tests.sh` run, with their arguments, and that must exit with 0. The examples
 check their results: they print `[PASS]` or `[FAIL]` and exit with 1 if a check
 fails (`examples/example-check.h`). `test.py --example` takes no arguments, so
-`run-tests.sh` runs an entry with arguments with `./ns3 run`.
+`run-tests.sh` runs an entry with arguments with `./ns3 run`. In an ns-3 of
+Unison or with MPI, it also runs `p4-benchmark` on a small fat tree in two
+threads (`--threads=2`) or in one MPI rank (`--mpi`).
 
 ## Test data
 
