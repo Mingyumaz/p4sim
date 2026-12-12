@@ -147,5 +147,7 @@ Use the [p4-benchmark commands](performance.md#reproduce-the-runs) for
 your build. Compare `run_s` in the `RESULT` line against the same network
 in the same build with `--threads=0` and no `--mpi`. Check that `received`,
 `frames` and `arrival_ns` agree. For short runs, include setup time too.
+In Unison runs, compare `threads` (requested) with `systems` (the number of
+systems in the partition). Unison uses the smaller of the two counts.
 The [parallel results](performance.md#parallel-runs) cover one machine,
 including the MPI runs.

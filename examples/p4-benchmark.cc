@@ -31,7 +31,8 @@
  *
  * In parallel (off by default; doc/performance.md, section "Parallel runs"):
  *   --threads=N  N threads with the simulator of Unison for ns-3 (P4MtpHelper); needs
- *                an ns-3 of Unison configured with --enable-mtp
+ *                an ns-3 of Unison configured with --enable-mtp. Unison runs at most
+ *                as many threads as the partition has systems (systems in RESULT)
  *   --mpi        the fat tree with --ports=mixed in the ranks that mpiexec starts
  *                (P4MpiHelper::Partition()); needs an ns-3 configured with --enable-mpi.
  *                Rank 0 prints the packets and frames of all ranks, but only its own
@@ -515,12 +516,13 @@ main(int argc, char* argv[])
     }
     Simulator::Schedule(trafficStart, &TrafficStarts);
     Simulator::Stop(trafficStart + trafficTime + MilliSeconds(10));
+    uint32_t systems = 0;
 #ifdef NS3_MTP
     if (threads)
     {
-        P4MtpHelper::Partition(Time(0),
-                               ports == "eth" ? P4MtpHelper::P2P_AND_ETHERNET_LINKS
-                                              : P4MtpHelper::P2P_LINKS);
+        systems = P4MtpHelper::Partition(Time(0),
+                                         ports == "eth" ? P4MtpHelper::P2P_AND_ETHERNET_LINKS
+                                                        : P4MtpHelper::P2P_LINKS);
     }
 #endif
     const double buildTime = Since(buildStart);
@@ -583,8 +585,8 @@ main(int argc, char* argv[])
               << switches.GetN() << " switches, " << nHosts << " hosts, " << flows.size()
               << " flows of " << packets << " packets, " << frameSize << "-byte frames, "
               << linkRate << " links, load " << load << "\n"
-              << "  threads " << threads << ", MPI ranks " << ranks << ", arrival sum "
-              << arrivalNs << " ns\n"
+              << "  requested threads " << threads << ", systems " << systems << ", MPI ranks "
+              << ranks << ", arrival sum " << arrivalNs << " ns\n"
               << "  wall clock: build " << buildTime << " s, switch init " << initTime
               << " s, traffic " << runTime << " s (CPU " << cpuTime << " s), destroy "
               << destroyTime << " s\n"
@@ -607,7 +609,7 @@ main(int argc, char* argv[])
               << " rx_pps=" << received / runTime << " frames_pps=" << g_switchFrames / runTime
               << " sim_wall=" << simTime / runTime << " rss_mb=" << rss << " peak_mb=" << peak
               << " threads=" << threads << " ranks=" << ranks << " arrival_ns=" << arrivalNs
-              << std::endl;
+              << " systems=" << systems << std::endl;
 
     return p4sim_example::CheckDelivery(sent * payload, received * payload, "the receivers");
 }

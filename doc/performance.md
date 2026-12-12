@@ -288,6 +288,11 @@ Each row gives three runs in seconds. We varied the order across passes
 that build. Speed-up divides its median by the row's median at the same
 k, ports and delay. The two builds have separate baselines.
 
+In the `RESULT` line, `threads` is the requested number of Unison threads
+and `systems` is the number of systems returned by `P4MtpHelper::Partition()`.
+Unison uses the smaller of the two counts. Both fields are zero for the
+default simulator and MPI.
+
 Use `run_s` in the `RESULT` line. Timing starts at simulated time 1 s
 and ends after the run, including the final synchronization of MPI ranks.
 It excludes network setup, switch initialization, warm-up and teardown.
