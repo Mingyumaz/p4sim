@@ -66,11 +66,16 @@ class CustomHeader : public Header
     // Set a field value [Deprecated]
     void SetField(const std::string& name, uint64_t value);
 
-    // Set protocol number
+    // Set which field (its index, 0 by default) holds the protocol number of
+    // the header that follows
     void SetProtocolFieldNumber(uint64_t id);
 
-    // Get protocol number
+    // Get the value of the protocol field
     uint64_t GetProtocolNumber();
+
+    // Set the value of the protocol field; throws std::out_of_range if there
+    // is no such field or the value does not fit it
+    void SetProtocolNumber(uint64_t value);
 
     // Get a field value
     uint64_t GetField(const std::string& name) const;

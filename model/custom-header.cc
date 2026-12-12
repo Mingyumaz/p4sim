@@ -223,6 +223,23 @@ CustomHeader::GetProtocolNumber()
 }
 
 void
+CustomHeader::SetProtocolNumber(uint64_t value)
+{
+    if (m_protocol_index >= m_fields.size())
+    {
+        throw std::out_of_range("No protocol field: index " + std::to_string(m_protocol_index) +
+                                ", " + std::to_string(m_fields.size()) + " fields");
+    }
+    Field& field = m_fields[m_protocol_index];
+    // A shift by 64 bits is undefined: every value fits a 64-bit field
+    if (field.bitWidth < 64 && (value >> field.bitWidth) != 0)
+    {
+        throw std::out_of_range("Value exceeds the maximum allowed by field width.");
+    }
+    field.value = value;
+}
+
+void
 CustomHeader::SetLayer(HeaderLayer layer)
 {
     m_layer = layer;
@@ -291,23 +308,14 @@ CustomHeader::Serialize(Buffer::Iterator start) const
 uint32_t
 CustomHeader::Deserialize(Buffer::Iterator start)
 {
-    uint32_t totalBits = 0;
-    for (const auto& field : m_fields)
-    {
-        totalBits += field.bitWidth;
-    }
-
-    uint32_t bytesToRead = (totalBits + 7) / 8;
-
-    std::vector<uint8_t> buffer(bytesToRead);
+    uint32_t bytesToRead = GetSerializedSize();
 
     NS_LOG_DEBUG("Deserializing " << bytesToRead << " bytes...");
-    for (uint32_t i = 0; i < bytesToRead; ++i)
-    {
-        buffer[i] = start.ReadU8();
-    }
 
-    uint32_t currentBit = 0;
+    // Read each byte when a field needs its bits (a device reads every custom
+    // header it receives: no buffer to allocate)
+    uint8_t currentByte = 0;
+    uint32_t bitsLeft = 0; // bits of currentByte not read yet
     for (auto& field : m_fields)
     {
         uint32_t bitsToRead = field.bitWidth;
@@ -315,17 +323,18 @@ CustomHeader::Deserialize(Buffer::Iterator start)
 
         while (bitsToRead > 0)
         {
-            uint32_t byteIndex = currentBit / 8;
-            uint32_t bitIndex = currentBit % 8;
+            if (bitsLeft == 0)
+            {
+                currentByte = start.ReadU8();
+                bitsLeft = 8;
+            }
+            uint32_t bitsToReadNow = std::min(bitsLeft, bitsToRead);
 
-            uint32_t freeBits = 8 - bitIndex;
-            uint32_t bitsToReadNow = std::min(freeBits, bitsToRead);
-
-            value = (value << bitsToReadNow) | ((buffer[byteIndex] >> (freeBits - bitsToReadNow)) &
-                                                ((1 << bitsToReadNow) - 1));
+            value = (value << bitsToReadNow) |
+                    ((currentByte >> (bitsLeft - bitsToReadNow)) & ((1 << bitsToReadNow) - 1));
 
             bitsToRead -= bitsToReadNow;
-            currentBit += bitsToReadNow;
+            bitsLeft -= bitsToReadNow;
         }
 
         field.value = value;
