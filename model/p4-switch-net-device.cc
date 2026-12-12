@@ -1763,6 +1763,8 @@ P4SwitchNetDevice::SendFrom(Ptr<Packet> packet,
 
     m_macTxTrace(packet);
 
+    // No queue: a port that is busy drops its copy (MacTxDrop)
+    bool taken = false;
     for (std::size_t i = 0; i < m_portChannels.size(); ++i)
     {
         Ptr<Packet> frame = packet->Copy();
@@ -1771,14 +1773,14 @@ P4SwitchNetDevice::SendFrom(Ptr<Packet> packet,
         m_snifferTrace(frame);
         if (m_bridgePorts[i])
         {
-            SendOnBridgePort(static_cast<uint32_t>(i), frame);
+            taken = SendOnBridgePort(static_cast<uint32_t>(i), frame) || taken;
         }
         else
         {
-            TransmitOn(static_cast<uint32_t>(i), frame);
+            taken = TransmitOn(static_cast<uint32_t>(i), frame) || taken;
         }
     }
-    return true;
+    return taken;
 }
 
 Ptr<Node>

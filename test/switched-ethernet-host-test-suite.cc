@@ -445,6 +445,67 @@ class HostPromiscuousTestCase : public TestCase
     }
 };
 
+/// A P4 switch without a P4 program (NIC mode) has no transmit queue: of two
+/// frames sent at once, the second finds the port busy and is dropped, and
+/// Send() returns false for it, as for a device without a port. (Send()
+/// returned true for every frame.) Once the first frame has left, the port
+/// takes a frame again.
+class NicSendTestCase : public TestCase
+{
+  public:
+    NicSendTestCase()
+        : TestCase("A P4 switch in NIC mode tells when no port takes a frame")
+    {
+    }
+
+  private:
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+
+    void DoRun() override
+    {
+        Ptr<SwitchedEthernetChannel> channel = CreateObject<SwitchedEthernetChannel>();
+        Ptr<P4SwitchNetDevice> nics[2];
+        for (auto& nic : nics)
+        {
+            Ptr<Node> node = CreateObject<Node>();
+            nic = CreateObject<P4SwitchNetDevice>();
+            nic->SetAddress(Mac48Address::Allocate());
+            node->AddDevice(nic);
+            nic->Attach(channel);
+        }
+        Ptr<P4SwitchNetDevice> unattached = CreateObject<P4SwitchNetDevice>();
+        unattached->SetAddress(Mac48Address::Allocate());
+        CreateObject<Node>()->AddDevice(unattached);
+
+        uint32_t drops = 0;
+        std::vector<Time> arrivals;
+        nics[0]->TraceConnectWithoutContext("MacTxDrop", MakeBoundCallback(&Count, &drops));
+        nics[1]->TraceConnectWithoutContext("MacRx", MakeBoundCallback(&Record, &arrivals));
+        const Address to = nics[1]->GetAddress();
+        std::vector<bool> sent;
+        Simulator::Schedule(MicroSeconds(1), [&]() {
+            sent.push_back(nics[0]->Send(Create<Packet>(PAYLOAD), to, 0x88b5));
+            sent.push_back(nics[0]->Send(Create<Packet>(PAYLOAD), to, 0x88b5));
+            sent.push_back(unattached->Send(Create<Packet>(PAYLOAD), to, 0x88b5));
+        });
+        Simulator::Schedule(MilliSeconds(1), [&]() {
+            sent.push_back(nics[0]->Send(Create<Packet>(PAYLOAD), to, 0x88b5));
+        });
+        Simulator::Run();
+
+        NS_TEST_ASSERT_MSG_EQ(sent.size(), 4, "Calls of Send()");
+        NS_TEST_EXPECT_MSG_EQ(sent[0], true, "The first frame");
+        NS_TEST_EXPECT_MSG_EQ(sent[1], false, "The second frame, while the port is busy");
+        NS_TEST_EXPECT_MSG_EQ(sent[2], false, "A device without a port");
+        NS_TEST_EXPECT_MSG_EQ(sent[3], true, "A frame after the first has left");
+        NS_TEST_EXPECT_MSG_EQ(drops, 1, "Dropped frames");
+        NS_TEST_EXPECT_MSG_EQ(arrivals.size(), 2, "Received frames");
+    }
+};
+
 static class SwitchedEthernetHostTestSuite : public TestSuite
 {
   public:
@@ -455,6 +516,7 @@ static class SwitchedEthernetHostTestSuite : public TestSuite
         AddTestCase(new HostTxQueueTestCase(5), P4SIM_TEST_QUICK);
         AddTestCase(new HostDetachTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new HostPromiscuousTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new NicSendTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new HostExactRateTestCase(""), P4SIM_TEST_QUICK);
         AddTestCase(new HostExactRateTestCase("100Gbps"), P4SIM_TEST_QUICK);
         AddTestCase(new HostExactRateTestCase("400Gbps"), P4SIM_TEST_QUICK);

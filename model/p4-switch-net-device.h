@@ -83,7 +83,10 @@ class P4BridgeChannel;
  * **NIC / host mode** (no JsonPath):
  *   No P4 core is initialised.  Frames received from the channel are
  *   delivered directly up the ns-3 protocol stack via the standard receive
- *   callbacks.  Send() / SendFrom() put frames onto the channel.
+ *   callbacks.  Send() / SendFrom() put frames onto the channel.  The device
+ *   has no transmit queue: a frame that finds its port busy is dropped
+ *   (MacTxDrop), and Send() returns false if no port took the frame.  For a
+ *   host that queues its frames, use SwitchedEthernetHostDevice.
  *
  * Typical switch setup:
  * \code
@@ -451,7 +454,13 @@ class P4SwitchNetDevice : public NetDevice
     bool IsPointToPoint() const override;
     bool IsBridge() const override;
 
+    /**
+     * Send a frame of the node's protocol stack on every port, without a
+     * queue: a port that is busy drops its copy (MacTxDrop).
+     * \return whether a port took the frame
+     */
     bool Send(Ptr<Packet> packet, const Address& dest, uint16_t protocolNumber) override;
+    /// The same with the source address \p source (see Send())
     bool SendFrom(Ptr<Packet> packet,
                   const Address& source,
                   const Address& dest,
