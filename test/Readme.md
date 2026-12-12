@@ -26,10 +26,11 @@ a suite or an example that is not built, as the CI's job with Unison does.
 In an ns-3 configured with `--enable-mpi` and with OpenMPI (or another MPI)
 installed, `p4-mpi` is built too: 25 suites, 372 test cases (371 without
 `--enable-examples`). `run-tests.sh` skips it, and the example `p4-mpi`, in an
-ns-3 without `--enable-mpi`, also with `--no-skip`. Its test that runs the
-example starts `mpiexec` with up to 3 ranks; OpenMPI starts more ranks than
-the machine has cores only with `OMPI_MCA_rmaps_base_oversubscribe=1`, and runs
-as root only with `OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1`.
+ns-3 without `--enable-mpi`, also with `--no-skip`; the CI's job with ns-3.49
+and MPI requires both to pass. Its test that runs the example starts `mpiexec`
+with up to 3 ranks; OpenMPI starts more ranks than the machine has cores only
+with `OMPI_MCA_rmaps_base_oversubscribe=1`, and runs as root only with
+`OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1`.
 
 | Suite | Checks |
 |---|---|
