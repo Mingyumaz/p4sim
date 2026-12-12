@@ -34,6 +34,7 @@
 #include "ns3/udp-header.h"
 
 #include <cmath>
+#include <functional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -532,8 +533,9 @@ public:
   /**
    * \param layer the layer of the custom header
    * \param op its operator
+   * \param setHeader false: only SetWithCustomHeader (true), no custom header set
    */
-  CustomHeaderLink (HeaderLayer layer, HeaderLayerOperator op)
+  CustomHeaderLink (HeaderLayer layer, HeaderLayerOperator op, bool setHeader = true)
   {
     Ptr<Node> a = CreateObject<Node> ();
     Ptr<Node> b = CreateObject<Node> ();
@@ -545,7 +547,14 @@ public:
         dev->SetAttribute ("DataRate", DataRateValue (DataRate ("10Gbps")));
         dev->Attach (channel);
         dev->SetQueue (CreateObject<DropTailQueue<Packet>> ());
-        dev->SetCustomHeader (TunnelHeader (layer, op));
+        if (setHeader)
+          {
+            dev->SetCustomHeader (TunnelHeader (layer, op));
+          }
+        else
+          {
+            dev->SetWithCustomHeader (true);
+          }
       }
     Mac48Address macA;
     Mac48Address macB;
@@ -574,6 +583,9 @@ public:
     m_a->Send (p->Copy (), m_b->GetAddress (), 0x0800);
     Simulator::Run ();
   }
+
+  /// \return both devices, the sending one first
+  std::vector<Ptr<CustomP2PNetDevice>> Devices () const { return { m_a, m_b }; }
 
   std::vector<uint8_t> m_wire;     //!< the frame that A sent
   std::vector<uint8_t> m_received; //!< the packet that B handed up
@@ -770,6 +782,67 @@ private:
 
 /**
  * \ingroup p4sim-tests
+ * CustomP2PNetDevice: SetWithCustomHeader (true) adds no custom header until
+ * SetCustomHeader() sets one (it used to throw on the first packet for a port
+ * in the range), SetWithCustomHeader (false) turns the custom header off, and
+ * SetWithCustomHeader (true) turns the set one on again.
+ */
+class CustomHeaderSwitchTest : public TestCase
+{
+public:
+  CustomHeaderSwitchTest ()
+      : TestCase ("CustomP2PNetDevice: SetWithCustomHeader() adds no custom header until one is "
+                  "set")
+  {
+  }
+
+private:
+  void DoRun () override
+  {
+    TestPacket t{
+      "UDP for a port in the range", 17, IN_RANGE_PORT, 1000, false, 0, false, 0, true
+    };
+    TestPacket plain = t;
+    plain.tagged = false;
+    CustomHeaderLink link (LAYER_3, ADD_BEFORE, false);
+    struct Step
+    {
+      std::string what;                                    //!< for the messages
+      std::function<void (Ptr<CustomP2PNetDevice>)> apply; //!< done to both devices
+      bool tagged;                                         //!< whether the packet gets the header
+    };
+    std::vector<Step> steps{
+      { "SetWithCustomHeader (true) without a header", [] (Ptr<CustomP2PNetDevice>) {}, false },
+      { "SetCustomHeader()", [] (Ptr<CustomP2PNetDevice> dev)
+          { dev->SetCustomHeader (TunnelHeader (LAYER_3, ADD_BEFORE)); }, true },
+      { "SetWithCustomHeader (false)",
+        [] (Ptr<CustomP2PNetDevice> dev) { dev->SetWithCustomHeader (false); }, false },
+      { "SetWithCustomHeader (true) again",
+        [] (Ptr<CustomP2PNetDevice> dev) { dev->SetWithCustomHeader (true); }, true }
+    };
+    for (const Step &step : steps)
+      {
+        for (Ptr<CustomP2PNetDevice> dev : link.Devices ())
+          {
+            step.apply (dev);
+          }
+        std::vector<uint8_t> ip = SendOver (link, t);
+        std::vector<uint8_t> expected
+            = ExpectedFrame (LAYER_3, ADD_BEFORE, ip, step.tagged ? t : plain);
+        NS_TEST_EXPECT_MSG_EQ ((link.m_wire == expected), true,
+                               step.what << ": the frame on the wire (" << link.m_wire.size ()
+                                         << " bytes, " << expected.size () << " expected)");
+        NS_TEST_EXPECT_MSG_EQ (link.m_receivedCount, 1u, step.what << ": received");
+        NS_TEST_EXPECT_MSG_EQ (link.m_protocol, 0x0800, step.what << ": protocol");
+        NS_TEST_EXPECT_MSG_EQ ((link.m_received == ip), true,
+                               step.what << ": not received as sent");
+      }
+    Simulator::Destroy ();
+  }
+};
+
+/**
+ * \ingroup p4sim-tests
  * CustomP2PNetDevice::CheckCustomHeader(): a header needs a field, a layer of
  * 2, 3 or 4, and, where it holds a protocol number, a protocol field wide
  * enough for it (12 bits for the EtherType 0x0800, 8 for an IP protocol).
@@ -891,6 +964,7 @@ PointToPointTestSuite::PointToPointTestSuite () : TestSuite ("p4-p2p-channel", T
   AddTestCase (new CustomHeaderRoundTripTest (LAYER_4, ADD_AFTER), P4SIM_TEST_QUICK);
   AddTestCase (new CustomHeaderReplaceTest, P4SIM_TEST_QUICK);
   AddTestCase (new CustomHeaderIcmpTest, P4SIM_TEST_QUICK);
+  AddTestCase (new CustomHeaderSwitchTest, P4SIM_TEST_QUICK);
 }
 
 static PointToPointTestSuite g_pointToPointTestSuite; //!< The testsuite

@@ -512,8 +512,9 @@ CustomP2PNetDevice::ProcessHeader(Ptr<Packet> p, uint16_t& param)
         return RemoveCustomHeader(p, param);
     }
 
-    // m_NeedProcessHeader is false (switch ports): the packet arrives with
-    // a switch-reconstructed Ethernet header (from SendFrom → AddEthernetHeader).
+    // No custom header (switch ports, or SetWithCustomHeader() before
+    // SetCustomHeader()): the packet arrives with an Ethernet header, on a
+    // switch port the one it rebuilt (SendFrom → AddEthernetHeader).
     // Strip it and use its EtherType as the protocol for m_rxCallback.
     EthernetHeader eth;
     if (p->PeekHeader(eth))
@@ -896,7 +897,7 @@ CustomP2PNetDevice::Receive(Ptr<Packet> packet)
         Address to = GetAddress();
         NetDevice::PacketType packetType = NetDevice::PACKET_HOST;
         EthernetHeader eth;
-        if (!m_NeedProcessHeader && packet->PeekHeader(eth))
+        if (!UsesCustomHeader() && packet->PeekHeader(eth))
         {
             Mac48Address dst = eth.GetDestination();
             from = eth.GetSource();
@@ -1120,7 +1121,8 @@ CustomP2PNetDevice::SendFrom(Ptr<Packet> packet,
     Mac48Address mac_source = Mac48Address::ConvertFrom(source);
     NS_LOG_LOGIC("source=" << mac_source << ", dest=" << mac_destination);
 
-    if (m_NeedProcessHeader)
+    // SetWithCustomHeader(true) before SetCustomHeader() adds no custom header
+    if (UsesCustomHeader())
     {
         AddHeader(packet, mac_source, mac_destination, protocolNumber);
     }

@@ -15,16 +15,16 @@ No environment variable is needed, and suites can run in parallel.
 
 ## Suites
 
-24 suites, 370 test cases (368 with a BMv2 without
+24 suites, 371 test cases (369 with a BMv2 without
 [`patches/bmv2-meter-clock.patch`](../patches/bmv2-meter-clock.patch), see
 `p4-packet`). The first seven do not need BMv2. In an ns-3 of
 [Unison for ns-3](https://github.com/NASA-NJU/UNISON-for-ns-3) configured with
-`--enable-mtp`, `p4-mtp-helper` is built too: 25 suites, 391 test cases;
+`--enable-mtp`, `p4-mtp-helper` is built too: 25 suites, 392 test cases;
 `run-tests.sh` skips it in any other ns-3. `run-tests.sh --no-skip` fails on
 a suite or an example that is not built, as the CI's job with Unison does.
 
 In an ns-3 configured with `--enable-mpi` and with OpenMPI (or another MPI)
-installed, `p4-mpi` is built too: 25 suites, 382 test cases (381 without
+installed, `p4-mpi` is built too: 25 suites, 383 test cases (382 without
 `--enable-examples`). `run-tests.sh` skips it, and the example `p4-mpi`, in an
 ns-3 without `--enable-mpi`, also with `--no-skip`. Its test that runs the
 example starts `mpiexec` with up to 3 ranks; OpenMPI starts more ranks than
@@ -35,7 +35,7 @@ as root only with `OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1`.
 |---|---|
 | `format-utils` | string and number conversion helpers |
 | `p4-topology-reader` | reading a topology file; blank lines after the header are ignored and missing or malformed links fail the file; a file with a node index out of range, also a negative one, a network function of a switch that does not exist, or a negative count fails, and the network functions are optional; a node without a link is still created; a fat tree needs an even number of pods, at least 2 |
-| `p4-p2p-channel` | the P4 point-to-point channel; short frames on a 100 Gbps link keep the exact line rate; `CustomHeader` fields of 1 to 64 bits take the values that fit, and survive a round trip; `CustomP2PNetDevice` puts a custom header on each layer and operator where the protocol fields say (the field before it names it, 0xDC, and the custom header holds what that field named) and the receiving device takes it off: UDP and TCP (with options), for a port in the range and another, with checksums, and the fragments of a datagram arrive as they were sent; on layer 3 and 4 REPLACE the receiving device drops the frames with the custom header; ICMP passes every placement unchanged; a custom header needs a protocol field that exists and is wide enough for the number it holds |
+| `p4-p2p-channel` | the P4 point-to-point channel; short frames on a 100 Gbps link keep the exact line rate; `CustomHeader` fields of 1 to 64 bits take the values that fit, and survive a round trip; `CustomP2PNetDevice` puts a custom header on each layer and operator where the protocol fields say (the field before it names it, 0xDC, and the custom header holds what that field named) and the receiving device takes it off: UDP and TCP (with options), for a port in the range and another, with checksums, and the fragments of a datagram arrive as they were sent; on layer 3 and 4 REPLACE the receiving device drops the frames with the custom header; ICMP passes every placement unchanged; `SetWithCustomHeader (true)` adds no custom header until one is set; a custom header needs a protocol field that exists and is wide enough for the number it holds |
 | `channel-state-test-suite` | the states of the switched-Ethernet channel |
 | `switched-ethernet-host` | the transmit queue of a host device; short frames keep the exact line rate on 100 and 400 Gbps links and at the default rate, 10 Gbps; a link between nodes of two systems (`Node::GetSystemId()`, as a parallel simulator gives them) stops the simulation, between hosts and between switches (each in a child process), and nodes of one system run; as in CSMA, the promiscuous callback gets every frame, without its header and with its packet type, and the receive callback the frames for the host |
 | `p4-queue` | egress queue: capacity, rate, FIFO, per-port rate, priorities; the first element of a rate, per port or for all ports, leaves at once |
