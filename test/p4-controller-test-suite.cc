@@ -354,18 +354,30 @@ StandardCall(const std::string& method, bool complete)
 }
 
 /// Whether the server answers a call on \p fd with a reply within \p timeout
-/// (each of the two waits; the second for the rest of the reply's first bytes)
+/// (each of the two waits; the second for the rest of the reply's first
+/// bytes). The socket gets its receive timeout back.
 bool
 ReadsReply(int fd, std::chrono::milliseconds timeout)
 {
     pollfd readable{fd, POLLIN, 0};
+    if (poll(&readable, 1, static_cast<int>(timeout.count())) != 1)
+    {
+        return false;
+    }
+    timeval saved{};
+    socklen_t savedSize = sizeof(saved);
     timeval limit{static_cast<time_t>(timeout.count() / 1000),
                   static_cast<suseconds_t>(timeout.count() % 1000 * 1000)};
+    if (getsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &saved, &savedSize) != 0 ||
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit)) != 0)
+    {
+        return false;
+    }
     uint32_t head = 0;
-    return poll(&readable, 1, static_cast<int>(timeout.count())) == 1 &&
-           setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit)) == 0 &&
-           recv(fd, &head, sizeof(head), MSG_WAITALL) == sizeof(head) &&
-           ntohl(head) == 0x80010002; // version 1, T_REPLY
+    const bool reply = recv(fd, &head, sizeof(head), MSG_WAITALL) == sizeof(head) &&
+                       ntohl(head) == 0x80010002; // version 1, T_REPLY
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &saved, savedSize);
+    return reply;
 }
 
 /**
