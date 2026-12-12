@@ -543,6 +543,14 @@ class P4WarnOnceThreadsTestCase : public P4TestCase
         ::dup2(saved, STDERR_FILENO);
         ::close(saved);
 
+        // Exactly the 200 warnings, once each: a missing warning and another
+        // line would also give 200 different lines
+        std::map<std::string, int> expected;
+        for (int i = 0; i < 200; i++)
+        {
+            expected["P4sim warning: switch " + std::to_string(core->m_p4SwitchId) +
+                     ": test warning " + std::to_string(i)] = 1;
+        }
         std::map<std::string, int> printed;
         std::ifstream in(output);
         for (std::string line; std::getline(in, line);)
@@ -556,6 +564,7 @@ class P4WarnOnceThreadsTestCase : public P4TestCase
             once = once && count == 1;
         }
         NS_TEST_EXPECT_MSG_EQ(once, true, "A warning was printed more than once");
+        NS_TEST_EXPECT_MSG_EQ((printed == expected), true, "Not the 200 warnings of the switch");
     }
 };
 
