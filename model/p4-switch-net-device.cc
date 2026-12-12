@@ -1763,7 +1763,8 @@ P4SwitchNetDevice::SendFrom(Ptr<Packet> packet,
 
     m_macTxTrace(packet);
 
-    // No queue: a port that is busy drops its copy (MacTxDrop)
+    // No queue: a switched-Ethernet port that is busy drops its copy
+    // (MacTxDrop); a bridge port's device may queue it
     bool taken = false;
     for (std::size_t i = 0; i < m_portChannels.size(); ++i)
     {
