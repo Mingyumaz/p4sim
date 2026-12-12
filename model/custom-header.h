@@ -67,7 +67,8 @@ class CustomHeader : public Header
     void SetField(const std::string& name, uint64_t value);
 
     // Set which field (its index, 0 by default) holds the protocol number of
-    // the header that follows
+    // the header that follows. An index that no field reaches is kept;
+    // SetProtocolNumber() and CustomP2PNetDevice::SetCustomHeader() refuse it.
     void SetProtocolFieldNumber(uint64_t id);
 
     // Get the value of the protocol field

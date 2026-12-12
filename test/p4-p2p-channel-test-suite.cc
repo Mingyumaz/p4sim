@@ -841,6 +841,25 @@ private:
     none.SetProtocolFieldNumber (5);
     none.AddField ("proto", 16);
     NS_TEST_EXPECT_MSG_NE (CustomP2PNetDevice::CheckCustomHeader (none), "", "no field 5");
+
+    // An index chosen after the fields were added, which they do not reach: it
+    // is kept (it used to leave the index at 0, so that field 0 got the
+    // protocol number)
+    CustomHeader late = Header (LAYER_3, ADD_AFTER, 16);
+    late.SetProtocolFieldNumber (5);
+    NS_TEST_EXPECT_MSG_NE (CustomP2PNetDevice::CheckCustomHeader (late), "",
+                           "no field 5, chosen after the fields");
+    bool refused = false;
+    try
+      {
+        late.SetProtocolNumber (0x0800);
+      }
+    catch (const std::out_of_range &)
+      {
+        refused = true;
+      }
+    NS_TEST_EXPECT_MSG_EQ (refused, true, "SetProtocolNumber() without field 5");
+    NS_TEST_EXPECT_MSG_EQ (late.GetField ("proto"), 0, "field 0 unchanged");
   }
 };
 

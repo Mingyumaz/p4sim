@@ -192,18 +192,14 @@ CustomHeader::GetField(const std::string& name) const
 void
 CustomHeader::SetProtocolFieldNumber(uint64_t id)
 {
-    if (m_fields.empty())
+    // Kept even if no field has the index: the fields may come later, and
+    // SetProtocolNumber() refuses an index that none of them reaches. Keeping
+    // the old index instead would make it write another field.
+    if (id >= m_fields.size())
     {
-        NS_LOG_WARN("m_fields is empty! Set protocol number.");
+        NS_LOG_WARN("No protocol field (yet): index " << id << ", " << m_fields.size()
+                                                      << " fields");
     }
-
-    else if (id >= m_fields.size())
-    {
-        NS_LOG_WARN("Invalid protocol number assignment: id = " << id << ", but m_fields size = "
-                                                                << m_fields.size());
-        return;
-    }
-
     m_protocol_index = id;
 }
 
