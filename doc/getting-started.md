@@ -161,6 +161,7 @@ addresses, the traffic, the result. The rules that most first programs miss:
 [examples.md](examples.md) lists all examples, [tutorials.md](tutorials.md) the exercises
 of p4lang/tutorials that they follow, and [test/Readme.md](../test/Readme.md) shows how to
 test a P4 program with packets (`.stf` files).
+To run one network in several threads or processes, see [parallel.md](parallel.md).
 
 ## If it does not work
 

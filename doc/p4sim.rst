@@ -201,6 +201,8 @@ Scope and Limitations
   ports of its switches (``examples/p4-mpi.cc``); Unison's hybrid simulator is
   not supported yet.  A parallel simulation is an option that the program
   chooses; with |ns3|'s default simulator, none of this applies.
+  See ``doc/parallel.md`` for a walkthrough and ``doc/performance.md`` for
+  measurements.
 
 ``doc/TODO.md`` in the module lists the open items.
 
