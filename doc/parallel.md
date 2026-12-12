@@ -123,8 +123,7 @@ binding and how to assign ranks by hand.
 - When an event in system A changes a switch in system B through the
   runtime API, P4sim treats it like a runtime call and `SimulationNow()`
   returns B's last sample for that switch.
-- In that event BMv2's meters and the queues still read A's clock, which
-  differs from B's current clock by less than the lookahead.
+- During that event, BMv2's meters and queues read system A's clock.
 - Avoid changing another system's switch through its ns-3 API, such as
   `P4PifoTreeScheduler::SetRate()`, since the runtime safeguards do not
   cover these calls.

@@ -123,9 +123,11 @@ per packet are exact, and the cycles per packet do not depend on the clock.
   away for most pairs.
 
 `--ports` selects the links: `eth` (switched-Ethernet ports, the default of
-P4sim 2.0), `bridge` (bridge ports over CSMA) or, for one switch, `ns3` (ns-3's
-`BridgeNetDevice`, no P4: the baseline). Each sender sends `--packets` packets in
-frames of `--frameSize` bytes (FCS included) at `--load` times the Ethernet
+P4sim 2.0), `bridge` (bridge ports over CSMA), for a fat tree `mixed`
+(switched Ethernet to the hosts, P4 point-to-point links between the
+switches) or, for one switch, `ns3` (ns-3's `BridgeNetDevice`, no P4: the
+baseline). Each sender sends `--packets` packets in frames of `--frameSize`
+bytes (FCS included) at `--load` times the Ethernet
 packet rate of its 10 Gbps link (preamble and gap included; 1.0 saturates the
 link: 14.88 million 64-byte frames per second). One packet per flow before the
 traffic resolves ARP. `--arch` selects the core: `v1model` (the default),
@@ -141,8 +143,10 @@ architectures. The program measures three phases:
 
 It prints them with the packets per second, the ratio of simulated to wall-clock
 time and the memory, and a line `RESULT key=value ...` for scripts.
-[`utils/benchmark.py`](../utils/benchmark.py) runs the configurations of this page
-and prints the tables:
+[`utils/benchmark.py`](../utils/benchmark.py) runs the single-switch tests
+(`switch`, `cores`, `hosts`) and the `eth` and `bridge` fat trees (`fattree`).
+For the parallel measurements, follow the
+[commands under Parallel runs](#reproduce-the-runs).
 
 ```bash
 python3 contrib/p4sim/utils/benchmark.py            # one switch, fat trees k=4 and 8 (about 15 min)
