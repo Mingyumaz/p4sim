@@ -32,19 +32,41 @@
 #include <arpa/inet.h>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <future>
+#include <iostream>
 #include <memory>
+#include <mutex>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sstream>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
 
 using namespace ns3;
+
+/// Tells whether a call holds the lock of a switch's Thrift services (a friend
+/// of P4SwitchCore)
+class P4ThriftLockProbe
+{
+  public:
+    /// Whether a call holds the lock of the Thrift services of \p core: try to
+    /// take it, and give it back at once
+    static bool Held(P4SwitchCore* core)
+    {
+        if (!core->m_thriftGuard)
+        {
+            return false;
+        }
+        std::unique_lock<std::mutex> lock(core->m_thriftGuard->mutex, std::try_to_lock);
+        return !lock.owns_lock();
+    }
+};
 
 namespace
 {
@@ -332,29 +354,56 @@ StandardCall(const std::string& method, bool complete)
 }
 
 /// Whether the server answers a call on \p fd with a reply within \p timeout
+/// (each of the two waits; the second for the rest of the reply's first bytes)
 bool
 ReadsReply(int fd, std::chrono::milliseconds timeout)
 {
     pollfd readable{fd, POLLIN, 0};
+    timeval limit{static_cast<time_t>(timeout.count() / 1000),
+                  static_cast<suseconds_t>(timeout.count() % 1000 * 1000)};
     uint32_t head = 0;
     return poll(&readable, 1, static_cast<int>(timeout.count())) == 1 &&
+           setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit)) == 0 &&
            recv(fd, &head, sizeof(head), MSG_WAITALL) == sizeof(head) &&
            ntohl(head) == 0x80010002; // version 1, T_REPLY
 }
 
 /**
- * Waits until a call holds the lock of the Thrift services of the switch with
- * Thrift port \p port: a call on a new connection then gets no answer within
- * 500 ms. Returns that connection, whose call waits for the lock, or -1 if the
- * calls within 10 s got answers.
+ * Waits until \p done is ready. A stop that does not end within \p limit would
+ * hang the test runner, and the switch is still in use: print \p what and
+ * abort instead.
+ */
+void
+WaitOrAbort(std::future<void>& done, std::chrono::seconds limit, const std::string& what)
+{
+    if (done.wait_for(limit) != std::future_status::ready)
+    {
+        std::cerr << "p4-controller: " << what << " did not end within " << limit.count() << " s"
+                  << std::endl;
+        std::abort();
+    }
+}
+
+/**
+ * Waits until a call holds the lock of the Thrift services of switch \p core,
+ * whose Thrift port is \p port, as the switch sees it; then a call on a new
+ * connection gets no answer within 500 ms. Returns that connection, whose
+ * call waits for the lock, or -1 if no call held the lock within 10 s. (The
+ * unanswered call alone only suggested that the lock was held: a server
+ * thread that had not run yet gave the same.)
  */
 int
-ConnectWhileInCall(int port)
+ConnectWhileInCall(P4SwitchCore* core, int port)
 {
     const std::string call = StandardCall("bm_get_config_md5", true);
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (std::chrono::steady_clock::now() < end)
     {
+        if (!P4ThriftLockProbe::Held(core))
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
         const int fd = ConnectTcp("127.0.0.1", port);
         if (fd < 0)
         {
@@ -1411,7 +1460,8 @@ class P4ThriftServerFailureTestCase : public P4TestCase
  * \ingroup p4sim-tests
  * Each switch guards its Thrift services with a lock of its own. A client of
  * switch A sends the header of a call and stops: the call holds A's lock while
- * it waits for the rest, until another call to A gets no answer. Meanwhile
+ * it waits for the rest (the test sees that the lock is held, and that another
+ * call to A gets no answer). Meanwhile
  * switch B answers a call and stops its server (as when it is destroyed), each
  * within 10 s. Then A stops too: it ends the call that waits.
  */
@@ -1439,7 +1489,7 @@ class P4ThriftStuckClientTestCase : public P4TestCase
         const bool stuckSent = send(stuck, header.data(), header.size(), MSG_NOSIGNAL) ==
                                static_cast<ssize_t>(header.size());
         // A's server reads the header and waits for the rest, under A's lock
-        const int waiting = ConnectWhileInCall(a->GetThriftPort());
+        const int waiting = ConnectWhileInCall(a->GetCore(), a->GetThriftPort());
 
         const int client = ConnectTcp("127.0.0.1", b->GetThriftPort());
         const std::string call = StandardCall("bm_get_config", true);
@@ -1451,8 +1501,11 @@ class P4ThriftStuckClientTestCase : public P4TestCase
             std::async(std::launch::async, [core = b->GetCore()]() { core->StopThriftServices(); });
         const bool stopped = stopB.wait_for(std::chrono::seconds(10)) == std::future_status::ready;
 
-        a->GetCore()->StopThriftServices(); // ends the call that waits
-        stopB.wait();
+        // A's stop ends the call that waits
+        std::future<void> stopA =
+            std::async(std::launch::async, [core = a->GetCore()]() { core->StopThriftServices(); });
+        WaitOrAbort(stopA, std::chrono::seconds(30), "StopThriftServices() of switch A");
+        WaitOrAbort(stopB, std::chrono::seconds(30), "StopThriftServices() of switch B");
         for (int fd : {client, waiting, stuck})
         {
             if (fd >= 0)
@@ -1506,12 +1559,12 @@ class P4ThriftUnreadReplyTestCase : public P4TestCase
         const bool sent = send(reader, call.data(), call.size(), MSG_NOSIGNAL) ==
                           static_cast<ssize_t>(call.size());
         // The server writes the reply until the buffers are full, under the lock
-        const int waiting = ConnectWhileInCall(sw->GetThriftPort());
+        const int waiting = ConnectWhileInCall(core, sw->GetThriftPort());
         std::future<void> stop =
             std::async(std::launch::async, [core]() { core->StopThriftServices(); });
         const bool stopped = stop.wait_for(std::chrono::seconds(10)) == std::future_status::ready;
         close(reader); // otherwise the write of a server that waits never ends
-        stop.wait();
+        WaitOrAbort(stop, std::chrono::seconds(30), "StopThriftServices()");
         if (waiting >= 0)
         {
             close(waiting);
@@ -1608,7 +1661,9 @@ class P4ThriftQueuedCallTestCase : public P4TestCase
         char byte;
         const bool closed = poll(&answer, 1, 10000) == 1 && recv(fd, &byte, 1, 0) == 0;
         close(fd);
-        core->StopThriftServices();
+        std::future<void> stop =
+            std::async(std::launch::async, [core]() { core->StopThriftServices(); });
+        WaitOrAbort(stop, std::chrono::seconds(30), "StopThriftServices()");
         NS_TEST_EXPECT_MSG_EQ(buffered, true, "The server did not buffer the reset");
         NS_TEST_EXPECT_MSG_EQ(controller.GetTableEntryCount(0, table), 2, "Queued reset ran");
         NS_TEST_EXPECT_MSG_EQ(closed, true, "The connection did not end without a reply");

@@ -54,6 +54,7 @@ class TServer;
 class P4RuntimeCallTestCase;
 class P4OtherSystemCallTestCase;
 class P4ThriftQueuedCallTestCase;
+class P4ThriftLockProbe;
 class P4WarnOnceThreadsTestCase;
 
 namespace ns3
@@ -1106,6 +1107,8 @@ class P4SwitchCore : public bm::Switch
     friend class ::P4OtherSystemCallTestCase;
     /// Holds the service lock while a write queues and the switch starts stopping
     friend class ::P4ThriftQueuedCallTestCase;
+    /// Tells whether a call holds the service lock
+    friend class ::P4ThriftLockProbe;
     /// Calls WarnOnce() from several threads
     friend class ::P4WarnOnceThreadsTestCase;
 
