@@ -389,7 +389,11 @@ Output
 
 * **Pcap and ASCII traces** -- with the pcap and ASCII helpers of
   ``P4Helper``, ``SwitchedEthernetHelper``, ``CsmaHelper`` or
-  ``P4PointToPointHelper``.
+  ``P4PointToPointHelper``.  ``P4Helper`` writes the lines of its ASCII trace
+  (the switch events) under a lock, so that under Unison switches in several
+  threads can share one stream; the traces of the other helpers have no lock,
+  and, as Unison recommends, need a file per node (``EnableAscii()`` with a
+  prefix) under Unison.
 * **Trace sources** of ``P4SwitchNetDevice`` -- ``MacTx``, ``MacTxDrop``,
   ``MacRx``, ``MacRxDrop`` (full input buffer), ``Sniffer``,
   ``PromiscSniffer``, ``SwitchEvent`` and ``Digest`` (the records of

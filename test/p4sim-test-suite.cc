@@ -543,6 +543,14 @@ class P4WarnOnceThreadsTestCase : public P4TestCase
         ::dup2(saved, STDERR_FILENO);
         ::close(saved);
 
+        // Exactly the 200 warnings, once each: a missing warning and another
+        // line would also give 200 different lines
+        std::map<std::string, int> expected;
+        for (int i = 0; i < 200; i++)
+        {
+            expected["P4sim warning: switch " + std::to_string(core->m_p4SwitchId) +
+                     ": test warning " + std::to_string(i)] = 1;
+        }
         std::map<std::string, int> printed;
         std::ifstream in(output);
         for (std::string line; std::getline(in, line);)
@@ -556,6 +564,7 @@ class P4WarnOnceThreadsTestCase : public P4TestCase
             once = once && count == 1;
         }
         NS_TEST_EXPECT_MSG_EQ(once, true, "A warning was printed more than once");
+        NS_TEST_EXPECT_MSG_EQ((printed == expected), true, "Not the 200 warnings of the switch");
     }
 };
 
@@ -616,6 +625,86 @@ class P4HelperAsciiTestCase : public P4TestCase
 
 /**
  * \ingroup p4sim-tests
+ * P4Helper's ASCII trace from several threads at once, as under Unison, whose
+ * systems emit the events of their switches in threads of their own: two
+ * switches write to one stream, from four threads each, and each event gives
+ * one whole line. (The lines were written without a lock.)
+ */
+class P4HelperAsciiThreadsTestCase : public P4TestCase
+{
+  public:
+    P4HelperAsciiThreadsTestCase()
+        : P4TestCase("P4Helper's ASCII trace keeps its lines whole when threads share a stream")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        P4Helper p4;
+        p4.SetDeviceAttribute(
+            "JsonPath",
+            StringValue(CreateDataDirFilename("p4src/simple_v1model/simple_v1model.json")));
+        p4.SetDeviceAttribute("BmLogLevel", StringValue("off"));
+        NetDeviceContainer devices;
+        for (int n = 0; n < 2; n++)
+        {
+            devices.Add(p4.Install(CreateObject<Node>()));
+        }
+        const std::string path = CreateTempDirFilename("p4-helper-ascii-threads.tr");
+        AsciiTraceHelper ascii;
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(path);
+        p4.EnableAscii(stream, devices);
+
+        constexpr int events = 2000;
+        std::map<std::string, int> expected;
+        std::vector<std::thread> threads;
+        for (uint32_t t = 0; t < 8; t++)
+        {
+            Ptr<NetDevice> device = devices.Get(t % 2);
+            std::ostringstream prefix;
+            prefix << "e 0 /NodeList/" << device->GetNode()->GetId() << "/DeviceList/"
+                   << device->GetIfIndex() << "/$ns3::P4SwitchNetDevice/SwitchEvent " << t
+                   << " event ";
+            for (int i = 0; i < events; i++)
+            {
+                expected[prefix.str() + std::to_string(i)] = 1;
+            }
+            // A raw pointer: a Ptr would change the device's count in the thread
+            P4SwitchNetDevice* sw = PeekPointer(DynamicCast<P4SwitchNetDevice>(device));
+            threads.emplace_back([sw, t]() {
+                for (int i = 0; i < events; i++)
+                {
+                    sw->EmitSwitchEvent(t, "event " + std::to_string(i));
+                }
+            });
+        }
+        for (std::thread& thread : threads)
+        {
+            thread.join();
+        }
+        stream->GetStream()->flush();
+        Simulator::Destroy();
+
+        std::map<std::string, int> printed;
+        std::ifstream in(path);
+        for (std::string line; std::getline(in, line);)
+        {
+            printed[line]++;
+        }
+        int wrong = 0;
+        for (const auto& [line, count] : printed)
+        {
+            wrong += expected.count(line) && count == 1 ? 0 : count;
+        }
+        NS_TEST_EXPECT_MSG_EQ(printed.size(), expected.size(), "Not one line per event");
+        NS_TEST_EXPECT_MSG_EQ(wrong, 0, "Lines that are not an event, or repeated");
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
  * Switch set-up tests.
  */
 class P4simTestSuite : public TestSuite
@@ -640,6 +729,7 @@ class P4simTestSuite : public TestSuite
         AddTestCase(new P4FlowTableAgainTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4WarnOnceThreadsTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4HelperAsciiTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4HelperAsciiThreadsTestCase, P4SIM_TEST_QUICK);
     }
 };
 

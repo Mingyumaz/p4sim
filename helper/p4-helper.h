@@ -112,7 +112,8 @@ class P4Helper : public PcapHelperForDevice, public AsciiTraceHelperForDevice
                             bool explicitFilename) override;
 
     // AsciiTraceHelperForDevice: writes the switch events (SwitchEvent), one
-    // line "e <time in s> [<trace path>] <ID> <message>" each
+    // line "e <time in s> [<trace path>] <ID> <message>" each, under a lock:
+    // under Unison, switches in several threads may share a stream
     void EnableAsciiInternal(Ptr<OutputStreamWrapper> stream,
                              std::string prefix,
                              Ptr<NetDevice> nd,
