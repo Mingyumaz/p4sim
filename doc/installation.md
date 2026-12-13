@@ -232,7 +232,8 @@ git clone https://github.com/RoboNets-Dresden/p4sim.git contrib/p4sim
 
 `--enable-mtp` builds Unison's multithreaded simulator and, with it, P4sim's
 `P4MtpHelper`, its test suite `p4-mtp-helper` and the example `p4-multithread`;
-[switch.md](switch.md#parallel-simulators) shows how a program uses them. Without
+[parallel.md](parallel.md) walks through the examples and
+[switch.md](switch.md#parallel-simulators) gives the API details. Without
 `--enable-mtp`, P4sim builds and runs as with the ns-3 release that Unison's is
 based on.
 
@@ -272,7 +273,8 @@ cd ~/workdir/ns3.39
 
 `--enable-mpi` builds P4sim's P4 point-to-point links between ranks,
 `P4MpiHelper`, its test suite `p4-mpi` and the example `p4-mpi`;
-[switch.md](switch.md#parallel-simulators) shows how a program uses them.
+[parallel.md](parallel.md) walks through the examples and
+[switch.md](switch.md#parallel-simulators) gives the API details.
 Without `--enable-mpi`, P4sim builds and runs as before. OpenMPI's `mpiexec`
 starts no more ranks than the machine has cores unless it gets `--oversubscribe`
 (or `OMPI_MCA_rmaps_base_oversubscribe=1` is set, which the test suite needs on

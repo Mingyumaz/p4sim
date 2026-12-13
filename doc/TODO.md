@@ -55,6 +55,12 @@ line (bridge ports only, the old timing model) and gets no more changes.
 
 ## Feature gaps
 
+- **[Parallel simulation](parallel.md#rules-and-limits).**
+  - Support Unison's hybrid simulator once Unison fixes its bugs
+    ([NASA-NJU/UNISON-for-ns-3#14](https://github.com/NASA-NJU/UNISON-for-ns-3/issues/14)).
+  - Handle clock reads by BMv2's meters and the queues when an event changes
+    a switch in another Unison system.
+  - Let MPI partitioning take traffic into account as well as switch counts.
 - **PSA and PNA.**
   - PNA has no Thrift service of its own (BMv2's `pna_nic` has one, for the
     time commands of `pna_nic_CLI`); its `FlowTablePath` holds `bm_CLI` commands.
