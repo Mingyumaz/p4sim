@@ -35,11 +35,42 @@ process (rank) builds the whole network.
 | Example | [p4-multithread](../examples/p4-multithread.cc) | [p4-mpi](../examples/p4-mpi.cc) |
 | Expected result in the example | Same packets at the same simulated times as with the default simulator | Same packets at the same simulated times as with one rank |
 
-Both examples run a line of switches with hosts attached. Compare the
+Both examples run a line of switches with hosts attached, without
+congestion. Compare the
 received packet count and the sum of arrival times in nanoseconds.
 The [Unison tests](../test/p4-mtp-helper-test-suite.cc) compare counts and
 time sums per host. The [MPI tests](../test/p4-mpi-test-suite.cc) compare
 runs with different numbers of ranks.
+
+## Same results as the default simulator?
+
+On a network without congestion, a parallel run gives the same packets at
+the same simulated times as the default simulator, with any number of
+threads or ranks. The examples and the tests above check this.
+
+Under congestion, two events can fall in the same nanosecond, for example
+two frames that reach a switch's queue together. The default simulator
+runs such events in the order in which they were scheduled. In a parallel
+run, an event from another system or rank enters the event queue through
+a mailbox or an MPI message, so its place among the events of that
+nanosecond can differ. Which frame is queued first decides which one
+waits or, in a full queue, is dropped, so arrival times and in principle
+drops can differ:
+
+- With Unison the order depends on the partition, not on the threads. In
+  our runs, the same partition gave the same results every time and with
+  any number of threads, but they could differ from those of the default
+  simulator.
+- With MPI the order depends on when the messages of the other ranks
+  arrive, so two runs of the same command can give different results.
+
+In fat trees with `p4-benchmark` (P4sim 2.4.0), a k=8 tree at 50 % load
+gave the same results with 8 and 16 Unison threads in every run; the sum
+of the arrival times of its 19,200 packets was 4,266 ns above that of the
+default simulator. A k=4 tree at 90 % load in four MPI ranks gave one of
+two results in ten runs, 19 ns apart. At 10 % load every run matched the
+default simulator. Compare exact values only on networks without
+congestion; on congested ones, compare statistics.
 
 ## Run a network in several threads
 
@@ -144,8 +175,10 @@ clock sampling and when the switch processes deferred runtime changes.
 
 Use the [p4-benchmark commands](performance.md#reproduce-the-runs) for
 your build. Compare `run_s` in the `RESULT` line against the same network
-in the same build with `--threads=0` and no `--mpi`. Check that `received`,
-`frames` and `arrival_ns` agree. For short runs, include setup time too.
+in the same build with `--threads=0` and no `--mpi`. Without congestion,
+`received`, `frames` and `arrival_ns` agree; with it they can differ
+slightly ([Same results](#same-results-as-the-default-simulator)). For
+short runs, include setup time too.
 In Unison runs, compare `threads` (requested) with `systems` (the number of
 systems in the partition). Unison uses the smaller of the two counts.
 The [parallel results](performance.md#parallel-runs) cover one machine,

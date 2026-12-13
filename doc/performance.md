@@ -303,7 +303,9 @@ It excludes network setup, switch initialization, warm-up and teardown.
 Rank 0 reports the packet and frame totals across ranks, but CPU time and
 memory cover rank 0 alone. All 75 runs delivered every measured packet.
 For each topology and delay, `received`, `frames` and the sum of arrival
-times in nanoseconds (`arrival_ns`) agreed across runs and simulators.
+times in nanoseconds (`arrival_ns`) agreed across runs and simulators. At
+this load nothing is congested; under congestion they can differ slightly
+([parallel.md](parallel.md#same-results-as-the-default-simulator)).
 
 | Build | k | Ports | Delay | Threads or ranks | Median s | Min–max s | Speed-up |
 |---|--:|---|---:|---:|---:|---:|---:|
