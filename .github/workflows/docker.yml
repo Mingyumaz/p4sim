@@ -5,6 +5,7 @@
 # example but those of MPI must be built (--no-skip): P4MtpHelper's suite and
 # p4-multithread run only there. With MPI, the job checks that the suite and
 # the example p4-mpi passed, as run-tests.sh skips them in an ns-3 without MPI.
+# The weekly run repeats the parallel comparisons 20 times with Unison and MPI.
 #
 # The image builds only P4sim's tests and examples (NS3_FILTER=p4sim). Its layers
 # are kept in the GitHub Actions cache, one cache per configuration: pushes to main
@@ -89,11 +90,13 @@ jobs:
         run: >-
           docker run --rm p4sim:ci contrib/p4sim/test/run-tests.sh
           ${{ matrix.mtp == 'yes' && '--no-skip' || '' }}
+          ${{ matrix.mtp == 'yes' && github.event_name == 'schedule' && '--repeat-parallel=20' || '' }}
 
       - name: Run the tests and require the MPI suite and example
         if: matrix.mpi == 'yes'
         shell: bash
         run: |
-          docker run --rm p4sim:ci contrib/p4sim/test/run-tests.sh | tee results.log
+          docker run --rm p4sim:ci contrib/p4sim/test/run-tests.sh \
+            ${{ github.event_name == 'schedule' && '--repeat-parallel=20' || '' }} | tee results.log
           grep -Fx 'PASS -s p4-mpi' results.log
           grep -Fx 'PASS --example=p4-mpi' results.log

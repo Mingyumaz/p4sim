@@ -84,7 +84,12 @@ and the sum of packet arrival times in nanoseconds must match exactly.
   point-to-point links between switches and once with `--ethernet`.
 - With MPI, the runs with `--mpi` in 2 and 4 ranks must match the run in 1 rank.
 
-The summary counts each invocation in a comparison as one example run.
+Use `run-tests.sh --repeat-parallel=N` to repeat just these comparisons
+(`N` is a positive integer, default 1). Each round runs its own reference
+and every round must pass. The weekly CI run uses 20 rounds in its Unison
+and MPI jobs.
+
+The summary counts each invocation in each round as one example run.
 As for the suites, the totals include entries skipped because they were
 not built.
 

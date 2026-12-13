@@ -11,15 +11,22 @@
 # --example takes no arguments, so an entry with arguments runs with ./ns3 run in
 # a scratch directory, and its exit code decides: the examples check their
 # results and exit with 1 if a check fails. With Unison or MPI, also compare
-# packet counts and arrival times across thread or rank counts.
+# packet counts and arrival times across thread or rank counts. With
+# --repeat-parallel=N, run just these comparisons N times (default 1).
 
 no_skip=
-if [ "$1" = --no-skip ]; then
-    no_skip=1
-elif [ $# -gt 0 ]; then
-    echo "Usage: $0 [--no-skip]"
-    exit 1
-fi
+repeat_parallel=1
+for arg in "$@"; do
+    if [ "$arg" = --no-skip ]; then
+        no_skip=1
+    elif [[ $arg =~ ^--repeat-parallel=([1-9][0-9]*)$ ]] &&
+        [ "${BASH_REMATCH[1]}" -gt 0 ] 2>/dev/null; then
+        repeat_parallel=${BASH_REMATCH[1]}
+    else
+        echo "Usage: $0 [--no-skip] [--repeat-parallel=N]"
+        exit 1
+    fi
+done
 
 cd "$(dirname "$0")/../../.." || exit 1
 p4sim=contrib/p4sim
@@ -32,6 +39,7 @@ mtp_suites="p4-mtp-helper"
 # enables ns-3's module mpi
 mpi_only="p4-mpi"
 mpi_enabled=$(grep -qs "'ns3-mpi'" .lock-ns3_* && echo 1)
+mtp_enabled=$(grep -qs "'ns3-mtp'" .lock-ns3_* && echo 1)
 examples=$(python3 -c "
 exec(open('$p4sim/test/examples-to-run.py').read())
 print('\n'.join(sorted({e[0] for e in cpp_examples})))")
@@ -128,6 +136,9 @@ compare_parallel() {
     shift 3
     local counts="$*" n result reference mismatch args details=()
     local check="parallel: $label, $mode ${counts// / = }"
+    if [ "$repeat_parallel" -gt 1 ]; then
+        check+=" (round $((round + 1))/$repeat_parallel)"
+    fi
     for n in "$@"; do
         if [ "$mode" = ranks ]; then
             args=(--command-template="mpiexec -n $n %s" "$example --mpi")
@@ -168,15 +179,17 @@ while IFS= read -r e; do run_example "$e"; done <<< "$examples"
 
 parallel_runs=0
 benchmark="p4-benchmark --topo=fattree --k=4 --ports=mixed --linkDelay=1us --load=0.1 --packets=50 --MinDelivery=1"
-start=$SECONDS
-if grep -qs "'ns3-mtp'" .lock-ns3_*; then
-    compare_parallel "$benchmark" "p4-benchmark fat tree k=4 mixed" threads 0 2 4
-    compare_parallel p4-multithread "p4-multithread point-to-point" threads 0 4
-    compare_parallel "p4-multithread --ethernet" "p4-multithread switched Ethernet" threads 0 4
-elif [ -n "$mpi_enabled" ]; then
-    compare_parallel "$benchmark" "p4-benchmark fat tree k=4 mixed" ranks 1 2 4
-fi
-if [ "$parallel_runs" -gt 0 ]; then
+if [ -n "$mtp_enabled$mpi_enabled" ]; then
+    start=$SECONDS
+    for ((round = 0; round < repeat_parallel; round++)); do
+        if [ -n "$mtp_enabled" ]; then
+            compare_parallel "$benchmark" "p4-benchmark fat tree k=4 mixed" threads 0 2 4
+            compare_parallel p4-multithread "p4-multithread point-to-point" threads 0 4
+            compare_parallel "p4-multithread --ethernet" "p4-multithread switched Ethernet" threads 0 4
+        else
+            compare_parallel "$benchmark" "p4-benchmark fat tree k=4 mixed" ranks 1 2 4
+        fi
+    done
     echo "Parallel comparisons took $((SECONDS-start)) s"
 fi
 
