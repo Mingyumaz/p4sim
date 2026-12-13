@@ -18,6 +18,7 @@
  */
 
 #include "ns3/custom-p2p-net-device.h"
+#include "ns3/abort.h"
 #include "ns3/enum.h"
 #include "ns3/error-model.h"
 #include "ns3/llc-snap-header.h"
@@ -30,7 +31,8 @@
 #include "ns3/trace-source-accessor.h"
 #include "ns3/uinteger.h"
 
-#include <stack>
+#include <iostream>
+#include <stdexcept>
 
 namespace ns3
 {
@@ -135,6 +137,11 @@ CustomP2PNetDevice::GetTypeId(void)
                             "This is a non-promiscuous trace,",
                             MakeTraceSourceAccessor(&CustomP2PNetDevice::m_macRxTrace),
                             "ns3::Packet::TracedCallback")
+            .AddTraceSource("MacRxDrop",
+                            "A frame has been received by this device and dropped: "
+                            "a custom header that it cannot take off",
+                            MakeTraceSourceAccessor(&CustomP2PNetDevice::m_macRxDropTrace),
+                            "ns3::Packet::TracedCallback")
             //
             // Trace sources at the "bottom" of the net device, where packets transition
             // to/from the channel.
@@ -197,245 +204,164 @@ CustomP2PNetDevice::~CustomP2PNetDevice()
     NS_LOG_FUNCTION(this);
 }
 
-uint16_t
-CustomP2PNetDevice::GetDstPort(Ptr<Packet> p)
+namespace
 {
-    NS_LOG_FUNCTION(this);
-    Ipv4Header ip_hd;
-    uint16_t dst_port = 0;
-    CustomHeader cus_hd = m_header;
 
-    bool hasIpv4 = p->RemoveHeader(ip_hd); // Remove IPv4 header
-    if (hasIpv4)
-    {
-        // Set the ipv4'protocol number to the custom header
-        uint16_t protocol_temp = ip_hd.GetProtocol();
-        cus_hd.SetProtocolFieldNumber(0);
+constexpr uint16_t ETHERTYPE_IPV4 = 0x0800; //!< EtherType of IPv4
+constexpr uint8_t IP_PROTOCOL_TCP = 6;      //!< IP protocol of TCP
+constexpr uint8_t IP_PROTOCOL_UDP = 17;     //!< IP protocol of UDP
 
-        // With OnOffApplication, the protocol will be UDP or TCP.
-        if (protocol_temp == 0x11) // UDP
-        {
-            NS_LOG_DEBUG("UDP protocol, return the dst port number");
-            UdpHeader udp_hd;
-            p->PeekHeader(udp_hd);
-            dst_port = udp_hd.GetDestinationPort();
-        }
-        else if (protocol_temp == 0x06) // TCP
-        {
-            NS_LOG_DEBUG("TCP protocol, return the dst port number");
-            TcpHeader tcp_hd;
-            p->PeekHeader(tcp_hd);
-            dst_port = tcp_hd.GetDestinationPort();
-        }
-        else
-        {
-            NS_LOG_WARN("Unknown protocol number, unable to get the dst port number");
-        }
+constexpr uint32_t ETHERNET_HEADER_SIZE = 14; //!< Ethernet header, without preamble
+constexpr uint32_t IPV4_HEADER_SIZE = 20;     //!< IPv4 header without options, as ns-3 sends it
+constexpr uint32_t UDP_HEADER_SIZE = 8;       //!< UDP header
+constexpr uint32_t TCP_HEADER_MIN_SIZE = 20;  //!< TCP header without options
 
-        // Add back the IPv4 header
-        p->AddHeader(ip_hd);
-    }
-    else
-    {
-        NS_LOG_WARN("No IPv4 header found in the packet, no des port information");
-    }
-    return dst_port;
-}
+/// Bytes of an IPv4 packet that tell whether it gets the custom header: the
+/// IPv4 header, and the ports, length and data offset of UDP or TCP
+constexpr uint32_t TAG_CHECK_SIZE = IPV4_HEADER_SIZE + TCP_HEADER_MIN_SIZE;
 
+/// The fields of an IPv4 header that the device reads
+struct Ipv4Fields
+{
+    uint8_t protocol{0};       //!< IP protocol
+    uint16_t totalLength{0};   //!< Total length
+    bool firstFragment{false}; //!< A whole datagram or its first fragment
+};
+
+/**
+ * Read an IPv4 header without options (ns-3 sends none; the device changes no
+ * header with options)
+ * \param b the first bytes of the packet
+ * \param bytes how many bytes b holds
+ * \param size the size of the packet
+ * \param ip set to the fields of the header
+ * \return whether b starts with such a header, of a packet of at most size bytes
+ */
 bool
-CustomP2PNetDevice::HandleTransportLayerHeader(Ptr<Packet> p,
-                                               CustomHeader& cus_hd,
-                                               uint16_t protocol,
-                                               bool removeHeader)
+ReadIpv4Header(const uint8_t* b, uint32_t bytes, uint32_t size, Ipv4Fields& ip)
 {
-    if (protocol == 0x11) // UDP
+    if (bytes < IPV4_HEADER_SIZE || b[0] != 0x45) // version 4, 5 words
     {
-        NS_LOG_DEBUG("Processing UDP protocol");
-        UdpHeader udp_hd;
-        if (removeHeader)
-        {
-            p->RemoveHeader(udp_hd); // Remove UDP header
-        }
-        p->AddHeader(cus_hd); // Insert custom header
-        if (!removeHeader)
-        {
-            p->AddHeader(udp_hd);
-        }
-    }
-    else if (protocol == 0x06) // TCP
-    {
-        NS_LOG_DEBUG("Processing TCP protocol");
-        TcpHeader tcp_hd;
-        if (removeHeader)
-        {
-            p->RemoveHeader(tcp_hd); // Remove TCP header
-        }
-        p->AddHeader(cus_hd); // Insert custom header
-        if (!removeHeader)
-        {
-            p->AddHeader(tcp_hd);
-        }
-    }
-    else
-    {
-        NS_LOG_WARN("Unknown transport protocol, skipping custom header addition.");
         return false;
     }
-
-    return true;
+    ip.protocol = b[9];
+    ip.totalLength = (b[2] << 8) | b[3];
+    ip.firstFragment = (((b[6] & 0x1f) << 8) | b[7]) == 0;
+    return ip.totalLength >= IPV4_HEADER_SIZE && ip.totalLength <= size;
 }
 
-void
-CustomP2PNetDevice::HandleLayer2(Ptr<Packet> p, CustomHeader& cus_hd, EthernetHeader& eeh_header)
+/**
+ * \param b the first bytes of a UDP header
+ * \return its length field
+ */
+uint16_t
+ReadUdpLength(const uint8_t* b)
 {
-    NS_LOG_FUNCTION(this);
-    switch (cus_hd.GetOperator())
-    {
-    case HeaderLayerOperator::ADD_BEFORE:
-        // Layer 2: [custom] [ethernet] layer 3: [ipv4] layer 4: [udp/tcp]
-        cus_hd.SetProtocolFieldNumber(0x1); // ethernet
-
-        p->AddHeader(eeh_header);
-        p->AddHeader(cus_hd);
-        break;
-    case HeaderLayerOperator::ADD_AFTER:
-        // Layer 2: [ethernet] [custom] layer 3: [ipv4] layer 4: [udp/tcp]
-        eeh_header.SetLengthType(m_p4ProtocolNumber);
-        cus_hd.SetProtocolFieldNumber(0x0800); // ipv4
-
-        p->AddHeader(cus_hd);
-        p->AddHeader(eeh_header);
-        break;
-    case HeaderLayerOperator::REPLACE:
-        // Layer 2: [custom] layer 3: [ipv4] layer 4: [udp/tcp]
-        cus_hd.SetProtocolFieldNumber(0x0800); // ipv4
-
-        p->AddHeader(cus_hd);
-        break;
-    default:
-        NS_LOG_WARN("Unknown operator for this header layer");
-        break;
-    }
+    return (b[4] << 8) | b[5];
 }
 
-void
-CustomP2PNetDevice::HandleLayer3(Ptr<Packet> p, CustomHeader& cus_hd, EthernetHeader& eeh_header)
+} // namespace
+
+bool
+CustomP2PNetDevice::UsesCustomHeader() const
 {
-    NS_LOG_FUNCTION(this);
-    Ipv4Header ip_hd;
-    uint16_t protocol_temp = 0;
-    bool hasIpv4 = false;
-
-    switch (cus_hd.GetOperator())
-    {
-    case HeaderLayerOperator::ADD_BEFORE:
-        // Layer 2: [ethernet] layer 3: [custom] [ipv4] layer 4: [udp/tcp]
-        eeh_header.SetLengthType(m_p4ProtocolNumber);
-        cus_hd.SetProtocolFieldNumber(0x0800); // ipv4
-
-        p->AddHeader(cus_hd);
-        p->AddHeader(eeh_header);
-        break;
-    case HeaderLayerOperator::ADD_AFTER:
-        // Layer 2: [ethernet] layer 3: [ipv4] [custom] layer 4: [udp/tcp]
-        hasIpv4 = p->RemoveHeader(ip_hd); // Remove IPv4 header
-        if (hasIpv4)
-        {
-            ip_hd.SetProtocol(m_p4ProtocolNumber);
-            protocol_temp = ip_hd.GetProtocol();
-            cus_hd.SetProtocolFieldNumber(protocol_temp);
-
-            p->AddHeader(cus_hd);
-            p->AddHeader(ip_hd);
-            p->AddHeader(eeh_header);
-        }
-        else
-        {
-            NS_LOG_WARN("No IPv4 header found in the packet");
-        }
-        break;
-    case HeaderLayerOperator::REPLACE:
-        // Layer 2: [ethernet] layer 3: [custom] layer 4: [udp/tcp]
-        eeh_header.SetLengthType(m_p4ProtocolNumber);
-
-        hasIpv4 = p->RemoveHeader(ip_hd); // Remove IPv4 header
-        if (hasIpv4)
-        {
-            protocol_temp = ip_hd.GetProtocol();
-            cus_hd.SetProtocolFieldNumber(protocol_temp);
-
-            p->AddHeader(cus_hd);
-            p->AddHeader(eeh_header);
-        }
-        else
-        {
-            NS_LOG_WARN("No IPv4 header found in the packet");
-        }
-        break;
-    default:
-        NS_LOG_WARN("Unknown operator for this header layer");
-        break;
-    }
+    return m_NeedProcessHeader && m_customHeaderSize > 0;
 }
 
-void
-CustomP2PNetDevice::HandleLayer4(Ptr<Packet> p, CustomHeader& cus_hd, EthernetHeader& eeh_header)
+uint32_t
+CustomP2PNetDevice::GetTaggedTransportSize(const uint8_t* ipv4, uint32_t bytes, uint32_t size) const
 {
-    NS_LOG_FUNCTION(this);
-
-    Ipv4Header ip_hd;
-    bool hasIpv4 = p->RemoveHeader(ip_hd); // Remove IPv4 header
-    if (!hasIpv4)
+    Ipv4Fields ip;
+    if (!ReadIpv4Header(ipv4, bytes, size, ip) || !ip.firstFragment)
     {
-        NS_LOG_WARN("No IPv4 header found in the packet");
-        return;
+        return 0; // a later fragment has no port
     }
-
-    uint16_t protocol_temp = ip_hd.GetProtocol();
-    cus_hd.SetProtocolFieldNumber(0);
-
-    switch (cus_hd.GetOperator())
+    const uint8_t* transport = ipv4 + IPV4_HEADER_SIZE;
+    uint32_t transportBytes = bytes - IPV4_HEADER_SIZE;
+    uint32_t transportSize = 0;
+    if (ip.protocol == IP_PROTOCOL_UDP)
     {
-    case HeaderLayerOperator::ADD_BEFORE:
-        ip_hd.SetProtocol(m_p4ProtocolNumber);
-        cus_hd.SetProtocolFieldNumber(protocol_temp);
-
-        p->AddHeader(cus_hd);
-        break;
-
-    case HeaderLayerOperator::ADD_AFTER:
-        if (HandleTransportLayerHeader(p, cus_hd, protocol_temp)) // Processing TCP/UDP headers
-        {
-            NS_LOG_DEBUG("Custom header added after transport layer");
-        }
-        break;
-
-    case HeaderLayerOperator::REPLACE:
-        if (HandleTransportLayerHeader(p,
-                                       cus_hd,
-                                       protocol_temp,
-                                       true)) // Process TCP/UDP header and remove
-        {
-            NS_LOG_DEBUG("Custom header replaced transport layer");
-        }
-        break;
-
-    default:
-        NS_LOG_WARN("Unknown operator for this header layer");
-        break;
+        transportSize = UDP_HEADER_SIZE;
     }
+    else if (ip.protocol == IP_PROTOCOL_TCP && transportBytes > 12)
+    {
+        transportSize = (transport[12] >> 4) * 4; // data offset
+    }
+    if (transportSize < UDP_HEADER_SIZE ||
+        (ip.protocol == IP_PROTOCOL_TCP && transportSize < TCP_HEADER_MIN_SIZE) ||
+        transportBytes < 4 || IPV4_HEADER_SIZE + transportSize > ip.totalLength)
+    {
+        return 0;
+    }
+    uint16_t dstPort = (transport[2] << 8) | transport[3];
+    if (dstPort < m_customDstPortMin || dstPort > m_customDstPortMax)
+    {
+        return 0;
+    }
+    return transportSize;
+}
 
-    p->AddHeader(ip_hd);
-    p->AddHeader(eeh_header);
-
-    NS_LOG_DEBUG("Final packet size after HandleLayer4: " << p->GetSize());
+std::string
+CustomP2PNetDevice::CheckCustomHeader(const CustomHeader& header)
+{
+    if (header.GetSerializedSize() == 0)
+    {
+        return "the custom header has no field";
+    }
+    HeaderLayer layer = header.GetLayer();
+    HeaderLayerOperator op = header.GetOperator();
+    if (layer != LAYER_2 && layer != LAYER_3 && layer != LAYER_4)
+    {
+        return "the device puts the custom header on layer 2, 3 or 4, not on layer " +
+               std::to_string(layer);
+    }
+    if (op != ADD_BEFORE && op != REPLACE && op != ADD_AFTER)
+    {
+        return "unknown operator " + std::to_string(op);
+    }
+    // The protocol number that the custom header's protocol field holds, if
+    // a header before it pointed to the header it follows or replaces
+    uint64_t protocolNumber = 0;
+    std::string what;
+    if ((layer == LAYER_2 && op != ADD_BEFORE) || (layer == LAYER_3 && op == ADD_BEFORE))
+    {
+        protocolNumber = ETHERTYPE_IPV4;
+        what = "the EtherType 0x0800 (12 bits)";
+    }
+    else if (layer == LAYER_3 || (layer == LAYER_4 && op == ADD_BEFORE))
+    {
+        protocolNumber = 0xff;
+        what = "an IP protocol (8 bits)";
+    }
+    if (protocolNumber != 0)
+    {
+        CustomHeader probe = header;
+        try
+        {
+            probe.SetProtocolNumber(protocolNumber);
+        }
+        catch (const std::out_of_range& e)
+        {
+            return "the protocol field (see CustomHeader::SetProtocolFieldNumber()) must hold " +
+                   what + ": " + e.what();
+        }
+    }
+    return "";
 }
 
 void
 CustomP2PNetDevice::SetCustomHeader(CustomHeader customHeader)
 {
     NS_LOG_FUNCTION(this);
+    std::string problem = CheckCustomHeader(customHeader);
+    if (!problem.empty())
+    {
+        NS_FATAL_ERROR("CustomP2PNetDevice::SetCustomHeader: " << problem);
+    }
     m_header = customHeader;
+    m_rxHeader = customHeader;
+    m_customHeaderSize = customHeader.GetSerializedSize();
+    m_rxBytes.assign(m_customHeaderSize + ETHERNET_HEADER_SIZE + TAG_CHECK_SIZE, 0);
     m_NeedProcessHeader = true;
 }
 
@@ -465,64 +391,115 @@ CustomP2PNetDevice::AddHeader(Ptr<Packet> p,
 {
     NS_LOG_FUNCTION(p << source << dest << protocolNumber);
 
-    // // @PrintHD
-    // std::cout << "*** [Sender] before adding the custom header and Eth header " << std::endl;
-    // p->Print(std::cout);
-    // std::cout << " " << std::endl;
+    EthernetHeader eth(false);
+    eth.SetSource(source);
+    eth.SetDestination(dest);
+    eth.SetLengthType(protocolNumber);
 
-    // ADD the Ethernet header with "new" MAC address
-    EthernetHeader eeh_header(false);
-    eeh_header.SetSource(source);
-    eeh_header.SetDestination(dest);
-
-    NS_LOG_DEBUG("Sending: Ethernet protocolNumber: " << std::hex << "0x" << protocolNumber
-                                                      << std::dec);
-    eeh_header.SetLengthType(protocolNumber);
-    // uint16_t ttt = eeh_header.GetLengthType ();
-    // NS_LOG_DEBUG ("*** Ethernet protocolNumber: " << std::hex << "0x" << ttt << std::dec);
-
-    uint16_t dst_port = GetDstPort(p);
-
-    if ((dst_port < m_customDstPortMin) || (dst_port > m_customDstPortMax))
+    // Read the bytes that tell whether the packet gets the custom header;
+    // a packet that gets none keeps its headers as they are
+    uint8_t ipv4[TAG_CHECK_SIZE];
+    uint32_t transportSize = 0;
+    if (protocolNumber == ETHERTYPE_IPV4)
     {
-        // // @PrintHD
-        // std::cout << "*** [Sender] After adding Eth header (No custom header) " << std::endl;
-        // p->Print(std::cout);
-        // std::cout << " " << std::endl;
-
-        // not in the range, so we don't add the custom header
-        NS_LOG_DEBUG("Checked the udp/tcp port number " << dst_port
-                                                        << ", no need to add the custom header.");
-        p->AddHeader(eeh_header);
+        uint32_t bytes = p->CopyData(ipv4, TAG_CHECK_SIZE);
+        transportSize = GetTaggedTransportSize(ipv4, bytes, p->GetSize());
+    }
+    if (transportSize == 0)
+    {
+        NS_LOG_DEBUG("No custom header for this packet");
+        p->AddHeader(eth);
         return;
     }
 
-    CustomHeader cus_hd = m_header;
-    cus_hd.SetProtocolFieldNumber(0);
+    // Each header's protocol field names the next header. A field that named
+    // the header the custom header now follows or replaces names the custom
+    // header (0xDC), and the custom header's protocol field holds what the
+    // field named.
+    HeaderLayer layer = m_header.GetLayer();
+    HeaderLayerOperator op = m_header.GetOperator();
+    if (layer == LAYER_2 && op == ADD_BEFORE)
+    {
+        // [custom] [Ethernet] [IPv4]: nothing names the custom header
+        p->AddHeader(eth);
+        p->AddHeader(m_header);
+        return;
+    }
+    if (layer == LAYER_2 && op == REPLACE)
+    {
+        // [custom (0x0800)] [IPv4]
+        m_header.SetProtocolNumber(protocolNumber);
+        p->AddHeader(m_header);
+        return;
+    }
+    if ((layer == LAYER_2 && op == ADD_AFTER) || (layer == LAYER_3 && op == ADD_BEFORE))
+    {
+        // [Ethernet (0xDC)] [custom (0x0800)] [IPv4]
+        m_header.SetProtocolNumber(protocolNumber);
+        p->AddHeader(m_header);
+        eth.SetLengthType(m_p4ProtocolNumber);
+        p->AddHeader(eth);
+        return;
+    }
 
-    if (cus_hd.GetLayer() == HeaderLayer::LAYER_2)
+    Ipv4Header ip;
+    p->RemoveHeader(ip);
+    if (layer == LAYER_3 && op == REPLACE)
     {
-        HandleLayer2(p, cus_hd, eeh_header);
+        // [Ethernet (0xDC)] [custom (IP protocol)] [UDP/TCP]
+        m_header.SetProtocolNumber(ip.GetProtocol());
+        p->AddHeader(m_header);
+        eth.SetLengthType(m_p4ProtocolNumber);
+        p->AddHeader(eth);
+        return;
     }
-    else if (cus_hd.GetLayer() == HeaderLayer::LAYER_3)
+    int32_t added = m_customHeaderSize;
+    if (layer == LAYER_4 && op == ADD_AFTER)
     {
-        HandleLayer3(p, cus_hd, eeh_header);
+        // [Ethernet] [IPv4] [UDP/TCP] [custom]: nothing names the custom
+        // header; the receiver knows it by the destination port. The UDP
+        // length counts the custom header; the checksum of UDP or TCP stays
+        // the one of the packet without it.
+        if (ip.GetProtocol() == IP_PROTOCOL_UDP)
+        {
+            UdpHeader udp;
+            p->RemoveHeader(udp);
+            udp.ForcePayloadSize(ReadUdpLength(ipv4 + IPV4_HEADER_SIZE) + added);
+            p->AddHeader(m_header);
+            p->AddHeader(udp);
+        }
+        else
+        {
+            // The TCP header moves as it is
+            Ptr<Packet> payload = p->CreateFragment(transportSize, p->GetSize() - transportSize);
+            p->RemoveAtEnd(p->GetSize() - transportSize);
+            payload->AddHeader(m_header);
+            p->AddAtEnd(payload);
+        }
     }
-    else if (cus_hd.GetLayer() == HeaderLayer::LAYER_4)
+    else if (layer == LAYER_4 && op == REPLACE)
     {
-        HandleLayer4(p, cus_hd, eeh_header);
+        // [Ethernet] [IPv4 (0xDC)] [custom] [payload]: UDP and TCP have no
+        // protocol field for the custom header to hold
+        p->RemoveAtStart(transportSize);
+        added -= transportSize;
+        ip.SetProtocol(m_p4ProtocolNumber);
+        p->AddHeader(m_header);
     }
-    else
+    else // layer 3 ADD_AFTER, layer 4 ADD_BEFORE
     {
-        NS_LOG_WARN("Unknown layer for the custom header");
+        // [Ethernet] [IPv4 (0xDC)] [custom (IP protocol)] [UDP/TCP]
+        m_header.SetProtocolNumber(ip.GetProtocol());
+        ip.SetProtocol(m_p4ProtocolNumber);
+        p->AddHeader(m_header);
     }
-
-    // // @PrintHD
-    // std::cout << "*** [Sender] After adding custom header " << std::endl;
-    // p->Print(std::cout);
-    // std::cout << " " << std::endl;
-
-    NS_LOG_DEBUG("Finish adding header, packet total length " << p->GetSize());
+    ip.SetPayloadSize(ip.GetPayloadSize() + added);
+    if (Node::ChecksumEnabled())
+    {
+        ip.EnableChecksum();
+    }
+    p->AddHeader(ip);
+    p->AddHeader(eth);
 }
 
 bool
@@ -530,43 +507,14 @@ CustomP2PNetDevice::ProcessHeader(Ptr<Packet> p, uint16_t& param)
 {
     NS_LOG_FUNCTION(this << p << param);
 
-    if (m_NeedProcessHeader)
+    if (UsesCustomHeader())
     {
-        // Strip/restore custom header fields and rebuild the original packet layout.
-        // After this call the packet is [IPv4|ARP][...] — the Ethernet wrapper
-        // has been consumed by RestoreHeaders() and is NOT put back.
-        NS_LOG_DEBUG("*** Custom header detected, start processing the custom header");
-        RestoreHeaders(p);
-
-        // Determine the protocol directly from the rebuilt inner header.
-        // We MUST NOT call PeekHeader(EthernetHeader) here because NS-3's
-        // EthernetHeader::Deserialize() will "succeed" on any >= 14-byte
-        // packet, silently consuming the first 14 bytes of the IPv4 header
-        // and producing a garbage EtherType.
-        Ipv4Header ipv4Peek;
-        ArpHeader  arpPeek;
-        if (p->PeekHeader(ipv4Peek))
-        {
-            param = 0x0800; // IPv4
-            NS_LOG_DEBUG("ProcessHeader (restored): IPv4 detected"
-                         "  payload=" << p->GetSize() << " B");
-        }
-        else if (p->PeekHeader(arpPeek))
-        {
-            param = 0x0806; // ARP
-            NS_LOG_DEBUG("ProcessHeader (restored): ARP detected"
-                         "  payload=" << p->GetSize() << " B");
-        }
-        else
-        {
-            NS_LOG_WARN("ProcessHeader: cannot determine protocol after RestoreHeaders"
-                        "; packet may be dropped  size=" << p->GetSize());
-        }
-        return true;
+        return RemoveCustomHeader(p, param);
     }
 
-    // m_NeedProcessHeader is false (switch ports): the packet arrives with
-    // a switch-reconstructed Ethernet header (from SendFrom → AddEthernetHeader).
+    // No custom header (switch ports, or SetWithCustomHeader() before
+    // SetCustomHeader()): the packet arrives with an Ethernet header, on a
+    // switch port the one it rebuilt (SendFrom → AddEthernetHeader).
     // Strip it and use its EtherType as the protocol for m_rxCallback.
     EthernetHeader eth;
     if (p->PeekHeader(eth))
@@ -585,135 +533,181 @@ CustomP2PNetDevice::ProcessHeader(Ptr<Packet> p, uint16_t& param)
     return true;
 }
 
-void
-CustomP2PNetDevice::RestoreHeaders(Ptr<Packet> p)
+bool
+CustomP2PNetDevice::RemoveCustomHeader(Ptr<Packet> p, uint16_t& protocol)
 {
-    // two case: 1. add custom header 2. without custom header
     NS_LOG_FUNCTION(this << p);
-    // Restore the original headers
-    // for the switch port net-device, no need to processing the header.
+    HeaderLayer layer = m_header.GetLayer();
+    HeaderLayerOperator op = m_header.GetOperator();
 
-    // // @PrintHD
-    // std::cout << "*** [Receiver] Custom header detected, start parsering the custom header"
-    //           << std::endl;
-    // p->Print(std::cout);
-    // std::cout << " " << std::endl;
-
-    EthernetHeader eeh_hd;
-    Ipv4Header ip_hd;
-    ArpHeader arp_hd;
-    UdpHeader udp_hd;
-    TcpHeader tcp_hd;
-    CustomHeader cus_hd = m_header;
-
-    uint64_t protocol = CheckIfEthernetHeader(p, eeh_hd);
-    std::stack<uint64_t> protocolStack; // Storage protocol stack path
-
-    // The P4 switch strips the Ethernet header before calling Send() on the
-    // outgoing port device (see P4SwitchNetDevice::SendNs3Packet).  When the
-    // packet therefore arrives at the destination host WITHOUT an Ethernet
-    // header, CheckIfEthernetHeader returns 0 and the while-loop below would
-    // never run, leaving the custom tunnel header (and all following headers)
-    // un-parsed.  To handle this, we fall back to attempting to parse the
-    // custom header directly at the front of the packet.
-    if (protocol == 0)
+    // Each header's protocol field names the next header, from the Ethernet
+    // header on: 0xDC names the custom header, whose protocol field names the
+    // header after it, the one that the field named before. Only on layer 2
+    // ADD_BEFORE and REPLACE does nothing name the custom header: it is the
+    // first header of the frame.
+    if (layer == LAYER_2 && op != ADD_AFTER && StartsWithCustomHeader(p))
     {
-        NS_LOG_DEBUG("RestoreHeaders: no Ethernet header found; "
-                     "attempting direct custom-header parse (switch-stripped path)");
-        uint64_t nextProto = CheckIfCustomHeader(p);
-        if (nextProto != 0)
+        p->RemoveHeader(m_rxHeader);
+        if (op == REPLACE)
         {
-            // Custom header was present and removed.  Push a synthetic
-            // "0x1" (Ethernet sentinel) so the reverse loop adds nothing
-            // back, then continue parsing from the next protocol.
-            protocol = nextProto;
-        }
-        // If there is no custom header either, leave the packet as-is and
-        // let ProcessHeader deal with a bare IPv4/ARP packet.
-    }
-
-    while (protocol != 0)
-    {
-        protocolStack.push(protocol);
-
-        switch (protocol)
-        {
-        case 0x1: // Ethernet (Assume in p4sim)
-            NS_LOG_DEBUG("Parser: Ethernet protocol: " << protocol);
-            break;
-        case 0x0800: // IPv4
-            protocol = CheckIfIpv4Header(p, ip_hd);
-            NS_LOG_DEBUG("Parser: IPv4 protocol: " << (uint32_t)protocol);
-            break;
-        case 0x0806: // ARP
-            protocol = CheckIfArpHeader(p, arp_hd);
-            break;
-        case 0x86DD: // IPv6
-            protocol = 0;
-            break;
-        case 0x11: // UDP (0x11 == 17)
-            protocol = CheckIfUdpHeader(p, udp_hd);
-            if (cus_hd.GetLayer() == HeaderLayer::LAYER_4 &&
-                cus_hd.GetOperator() == HeaderLayerOperator::ADD_AFTER)
-            {
-                protocol = m_p4ProtocolNumber;
-            }
-            break;
-        case 0x06: // TCP
-            protocol = CheckIfTcpHeader(p, tcp_hd);
-            if (cus_hd.GetLayer() == HeaderLayer::LAYER_4 &&
-                cus_hd.GetOperator() == HeaderLayerOperator::ADD_AFTER)
-            {
-                protocol = m_p4ProtocolNumber;
-            }
-            break;
-        case m_p4ProtocolNumber: // Custom Protocol
-            protocol = CheckIfCustomHeader(p);
-            break;
-        default:
-            protocol = 0; // End
-            break;
+            protocol = m_rxHeader.GetProtocolNumber(); // the EtherType it replaced
+            return true;
         }
     }
 
-    // **Reverse traversal**
-    NS_LOG_DEBUG("Start reverse parsing");
-    while (!protocolStack.empty())
+    EthernetHeader eth(false);
+    if (p->GetSize() < eth.GetSerializedSize())
     {
-        uint64_t reverseProtocol = protocolStack.top();
-        protocolStack.pop();
+        NS_LOG_WARN("ProcessHeader: no Ethernet header found; size=" << p->GetSize());
+        return true;
+    }
+    p->RemoveHeader(eth);
+    protocol = eth.GetLengthType();
 
-        switch (reverseProtocol)
+    if (protocol == m_p4ProtocolNumber)
+    {
+        // [Ethernet (0xDC)] [custom (EtherType)]
+        if (!((layer == LAYER_2 && op == ADD_AFTER) || (layer == LAYER_3 && op == ADD_BEFORE)))
         {
-        case m_p4ProtocolNumber:
-            NS_LOG_DEBUG("Reverse Parser: Custom P4 Header");
-            break;
-        case 0x11:
-            NS_LOG_DEBUG("Reverse Parser: UDP Header");
-            p->AddHeader(udp_hd);
-            break;
-        case 0x06:
-            NS_LOG_DEBUG("Reverse Parser: TCP Header");
-            p->AddHeader(tcp_hd);
-            break;
-        case 0x0800:
-            NS_LOG_DEBUG("Reverse Parser: IPv4 Header");
-            p->AddHeader(ip_hd);
-            break;
-        case 0x1:
-            NS_LOG_DEBUG("Reverse Parser: Ethernet Header");
-            p->AddHeader(eeh_hd);
-            break;
-        default:
-            NS_LOG_DEBUG("Reverse Parser: Unknown Header");
-            break;
+            return DropCustomFrame(layer == LAYER_3 && op == REPLACE
+                                       ? "the custom header in place of IPv4 (layer 3 REPLACE)"
+                                       : "a custom header after the Ethernet header");
         }
+        if (p->GetSize() < m_customHeaderSize)
+        {
+            return DropCustomFrame("a custom header cut short");
+        }
+        p->RemoveHeader(m_rxHeader);
+        protocol = m_rxHeader.GetProtocolNumber();
+        return true;
     }
 
-    // // @PrintHD
-    // std::cout << "[Receiver] After reverse parsing to normal packet: " << std::endl;
-    // p->Print(std::cout);
-    // std::cout << " " << std::endl;
+    bool afterIpv4 = (layer == LAYER_3 && op == ADD_AFTER) || layer == LAYER_4;
+    if (protocol != ETHERTYPE_IPV4 || !afterIpv4)
+    {
+        return true;
+    }
+    uint8_t ipv4[TAG_CHECK_SIZE];
+    uint32_t bytes = p->CopyData(ipv4, TAG_CHECK_SIZE);
+    Ipv4Fields fields;
+    if (!ReadIpv4Header(ipv4, bytes, p->GetSize(), fields))
+    {
+        return true;
+    }
+    uint32_t transportSize = 0; // of the header before the custom header, on layer 4 ADD_AFTER
+    if (fields.protocol == m_p4ProtocolNumber)
+    {
+        // [IPv4 (0xDC)] [custom (IP protocol)]
+        if (!((layer == LAYER_3 && op == ADD_AFTER) || (layer == LAYER_4 && op == ADD_BEFORE)))
+        {
+            return DropCustomFrame(layer == LAYER_4 && op == REPLACE
+                                       ? "the custom header in place of UDP/TCP (layer 4 REPLACE)"
+                                       : "a custom header after the IPv4 header");
+        }
+        if (fields.totalLength < IPV4_HEADER_SIZE + m_customHeaderSize)
+        {
+            return DropCustomFrame("a custom header cut short");
+        }
+    }
+    else if (layer == LAYER_4 && op == ADD_AFTER)
+    {
+        // [IPv4] [UDP/TCP] [custom], known by the destination port
+        transportSize = GetTaggedTransportSize(ipv4, bytes, p->GetSize());
+        if (transportSize == 0)
+        {
+            return true;
+        }
+        if (fields.totalLength < IPV4_HEADER_SIZE + transportSize + m_customHeaderSize ||
+            (fields.protocol == IP_PROTOCOL_UDP &&
+             ReadUdpLength(ipv4 + IPV4_HEADER_SIZE) < UDP_HEADER_SIZE + m_customHeaderSize))
+        {
+            return DropCustomFrame("a custom header cut short");
+        }
+    }
+    else
+    {
+        return true;
+    }
+
+    Ipv4Header ip;
+    p->RemoveHeader(ip);
+    if (transportSize == 0)
+    {
+        p->RemoveHeader(m_rxHeader);
+        ip.SetProtocol(m_rxHeader.GetProtocolNumber());
+    }
+    else if (fields.protocol == IP_PROTOCOL_UDP)
+    {
+        UdpHeader udp;
+        p->RemoveHeader(udp);
+        p->RemoveHeader(m_rxHeader);
+        udp.ForcePayloadSize(ReadUdpLength(ipv4 + IPV4_HEADER_SIZE) - m_customHeaderSize);
+        p->AddHeader(udp);
+    }
+    else
+    {
+        uint32_t removed = transportSize + m_customHeaderSize;
+        Ptr<Packet> payload = p->CreateFragment(removed, p->GetSize() - removed);
+        p->RemoveAtEnd(p->GetSize() - transportSize);
+        p->AddAtEnd(payload);
+    }
+    ip.SetPayloadSize(ip.GetPayloadSize() - m_customHeaderSize);
+    if (Node::ChecksumEnabled())
+    {
+        ip.EnableChecksum();
+    }
+    p->AddHeader(ip);
+    return true;
+}
+
+bool
+CustomP2PNetDevice::StartsWithCustomHeader(Ptr<const Packet> p)
+{
+    uint32_t size = p->GetSize();
+    uint32_t bytes = p->CopyData(m_rxBytes.data(), m_rxBytes.size());
+    const uint8_t* b = m_rxBytes.data();
+
+    // An Ethernet frame whose IPv4 packet gets no custom header
+    Ipv4Fields ip;
+    if (bytes >= ETHERNET_HEADER_SIZE && ((b[12] << 8) | b[13]) == ETHERTYPE_IPV4 &&
+        ReadIpv4Header(b + ETHERNET_HEADER_SIZE,
+                       bytes - ETHERNET_HEADER_SIZE,
+                       size - ETHERNET_HEADER_SIZE,
+                       ip) &&
+        GetTaggedTransportSize(b + ETHERNET_HEADER_SIZE,
+                               bytes - ETHERNET_HEADER_SIZE,
+                               size - ETHERNET_HEADER_SIZE) == 0)
+    {
+        return false;
+    }
+
+    // The custom header, on ADD_BEFORE an Ethernet header for IPv4, and an
+    // IPv4 packet that gets the custom header
+    uint32_t ipv4Start = m_customHeaderSize;
+    if (m_header.GetOperator() == ADD_BEFORE)
+    {
+        ipv4Start += ETHERNET_HEADER_SIZE;
+        if (bytes < ipv4Start || ((b[ipv4Start - 2] << 8) | b[ipv4Start - 1]) != ETHERTYPE_IPV4)
+        {
+            return false;
+        }
+    }
+    return bytes > ipv4Start &&
+           GetTaggedTransportSize(b + ipv4Start, bytes - ipv4Start, size - ipv4Start) > 0;
+}
+
+bool
+CustomP2PNetDevice::DropCustomFrame(const std::string& reason)
+{
+    NS_LOG_WARN("Dropping a frame with " << reason);
+    if (!m_rxDropWarned)
+    {
+        m_rxDropWarned = true;
+        std::cerr << "P4sim warning: CustomP2PNetDevice of node " << (m_node ? m_node->GetId() : 0)
+                  << " drops the frames with " << reason
+                  << ": it cannot take that custom header off" << std::endl;
+    }
+    return false;
 }
 
 void
@@ -903,7 +897,7 @@ CustomP2PNetDevice::Receive(Ptr<Packet> packet)
         Address to = GetAddress();
         NetDevice::PacketType packetType = NetDevice::PACKET_HOST;
         EthernetHeader eth;
-        if (!m_NeedProcessHeader && packet->PeekHeader(eth))
+        if (!UsesCustomHeader() && packet->PeekHeader(eth))
         {
             Mac48Address dst = eth.GetDestination();
             from = eth.GetSource();
@@ -932,7 +926,11 @@ CustomP2PNetDevice::Receive(Ptr<Packet> packet)
         // there is no difference in what the promisc callback sees and what the
         // normal receive callback sees.
         //
-        ProcessHeader(packet, protocol); // the original pacekt have etherent header
+        if (!ProcessHeader(packet, protocol))
+        {
+            m_macRxDropTrace(originalPacket);
+            return;
+        }
 
         // RemoveEthernetHeader(packet);
         // if (hasEthernet)
@@ -962,21 +960,6 @@ CustomP2PNetDevice::Receive(Ptr<Packet> packet)
         m_macRxTrace(originalPacket);
         m_rxCallback(this, packet, protocol, GetRemote());
     }
-}
-
-bool
-CustomP2PNetDevice::RemoveEthernetHeader(Ptr<Packet> p)
-{
-    NS_LOG_FUNCTION(this);
-    EthernetHeader eeh_hd;
-    bool hasEthernet = p->PeekHeader(eeh_hd);
-    if (hasEthernet)
-    {
-        NS_LOG_DEBUG("Ethernet header detected");
-        p->RemoveHeader(eeh_hd);
-        return true;
-    }
-    return false;
 }
 
 Ptr<Queue<Packet>>
@@ -1138,7 +1121,8 @@ CustomP2PNetDevice::SendFrom(Ptr<Packet> packet,
     Mac48Address mac_source = Mac48Address::ConvertFrom(source);
     NS_LOG_LOGIC("source=" << mac_source << ", dest=" << mac_destination);
 
-    if (m_NeedProcessHeader)
+    // SetWithCustomHeader(true) before SetCustomHeader() adds no custom header
+    if (UsesCustomHeader())
     {
         AddHeader(packet, mac_source, mac_destination, protocolNumber);
     }
@@ -1276,152 +1260,6 @@ bool
 CustomP2PNetDevice::IsWithCustomHeader(void) const
 {
     return m_NeedProcessHeader;
-}
-
-uint16_t
-CustomP2PNetDevice::CheckIfEthernetHeader(Ptr<Packet> p, EthernetHeader& eeh_hd)
-{
-    NS_LOG_DEBUG("* Ethernet header detecting, packet length: " << p->GetSize());
-    // EthernetHeader eeh_hd;
-    if (p->PeekHeader(eeh_hd))
-    {
-        NS_LOG_DEBUG("** Ethernet packet");
-        Mac48Address src_mac = eeh_hd.GetSource();
-        Mac48Address dst_mac = eeh_hd.GetDestination();
-        uint16_t protocol_eth = eeh_hd.GetLengthType(); // Network Byte Order
-
-        NS_LOG_DEBUG("*** Ethernet header: Source MAC: " << src_mac << ", Destination MAC: "
-                                                         << dst_mac << ", Protocol: " << std::hex
-                                                         << "0x" << protocol_eth << std::dec);
-        p->RemoveHeader(eeh_hd);
-        return protocol_eth;
-    }
-    else
-    {
-        NS_LOG_DEBUG("No Ethernet header detected");
-        return 0;
-    }
-}
-
-uint8_t
-CustomP2PNetDevice::CheckIfIpv4Header(Ptr<Packet> p, Ipv4Header& ip_hd)
-{
-    NS_LOG_DEBUG("* IPv4 header detecting, packet length: " << p->GetSize());
-
-    // Ipv4Header ip_hd;
-    if (p->PeekHeader(ip_hd))
-    {
-        NS_LOG_DEBUG("** IPv4 packet");
-        Ipv4Address src_ip = ip_hd.GetSource();
-        Ipv4Address dst_ip = ip_hd.GetDestination();
-        uint8_t ttl = ip_hd.GetTtl();
-        uint8_t protocol = ip_hd.GetProtocol();
-        NS_LOG_DEBUG("*** IPv4 header: Source IP: " << src_ip << ", Destination IP: " << dst_ip
-                                                    << ", TTL: " << (uint32_t)ttl
-                                                    << ", Protocol: " << (uint32_t)protocol);
-        p->RemoveHeader(ip_hd);
-        return protocol;
-    }
-    else
-    {
-        NS_LOG_DEBUG("** No IPv4 header detected");
-        return 0;
-    }
-    return 0;
-}
-
-uint64_t
-CustomP2PNetDevice::CheckIfArpHeader(Ptr<Packet> p, ArpHeader& arp_hd)
-{
-    // ARP will be the END, there is no option to modify the ARP header to add a followed custom
-    // header
-    NS_LOG_DEBUG("* ARP header detecting, packet length: " << p->GetSize());
-    // ArpHeader arp_hd;
-    if (p->PeekHeader(arp_hd))
-    {
-        NS_LOG_DEBUG("** ARP packet");
-        Address src_mac = arp_hd.GetSourceHardwareAddress();
-        Address dst_mac = arp_hd.GetDestinationHardwareAddress();
-        Ipv4Address src_ip = arp_hd.GetSourceIpv4Address();
-        Ipv4Address dst_ip = arp_hd.GetDestinationIpv4Address();
-        NS_LOG_DEBUG("*** ARP header: Source MAC: " << src_mac << ", Destination MAC: " << dst_mac
-                                                    << ", Source IP: " << src_ip
-                                                    << ", Destination IP: " << dst_ip);
-        p->RemoveHeader(arp_hd);
-    }
-    else
-    {
-        NS_LOG_DEBUG("** No ARP header detected");
-    }
-    return 0;
-}
-
-uint64_t
-CustomP2PNetDevice::CheckIfCustomHeader(Ptr<Packet> p)
-{
-    // CustomHeader custom_hd;
-    NS_LOG_DEBUG("* Custom header detecting, packet length: " << p->GetSize());
-
-    // Here we must PeekHeader with the same FieldList as the CustomHeader,
-    // otherwise, the PeekHeader will fail. So that we can't create a new
-    // CustomHeader object to PeekHeader (NULL).
-    CustomHeader cus_hd = m_header;
-    if (p->PeekHeader(cus_hd))
-    {
-        NS_LOG_DEBUG("** Custom header detected");
-        // NS_LOG_DEBUG ("*** Custom header content: ");
-        // cus_hd.Print (std::cout);
-        // std::cout << std::endl;
-        p->RemoveHeader(cus_hd);
-
-        // Get the protocol number for next header
-        if (cus_hd.GetProtocolNumber() != 0)
-        {
-            return cus_hd.GetProtocolNumber();
-        }
-    }
-    return 0;
-}
-
-uint64_t
-CustomP2PNetDevice::CheckIfUdpHeader(Ptr<Packet> p, UdpHeader& udp_hd)
-{
-    NS_LOG_DEBUG("* UDP header detecting, packet length: " << p->GetSize());
-    // UdpHeader udp_hd;
-    if (p->PeekHeader(udp_hd))
-    {
-        NS_LOG_DEBUG("** UDP packet");
-        uint16_t src_port = udp_hd.GetSourcePort();
-        uint16_t dst_port = udp_hd.GetDestinationPort();
-        NS_LOG_DEBUG("*** UDP header: Source Port: " << src_port
-                                                     << ", Destination Port: " << dst_port);
-        p->RemoveHeader(udp_hd);
-    }
-    else
-    {
-        NS_LOG_DEBUG("** No UDP header detected");
-    }
-    return 0;
-}
-
-uint64_t
-CustomP2PNetDevice::CheckIfTcpHeader(Ptr<Packet> p, TcpHeader& tcp_hd)
-{
-    NS_LOG_DEBUG("*TCP header detecting, packet length: " << p->GetSize());
-    // TcpHeader tcp_hd;
-    if (p->PeekHeader(tcp_hd))
-    {
-        NS_LOG_DEBUG("** TCP packet");
-        // uint16_t src_port = tcp_hd.GetSourcePort ();
-        // uint16_t dst_port = tcp_hd.GetDestinationPort ();
-        NS_LOG_DEBUG("*** TCP header: " << tcp_hd);
-        p->RemoveHeader(tcp_hd);
-    }
-    else
-    {
-        NS_LOG_DEBUG("** No TCP header detected");
-    }
-    return 0;
 }
 
 } // namespace ns3

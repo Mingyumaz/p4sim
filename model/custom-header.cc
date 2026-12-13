@@ -192,18 +192,14 @@ CustomHeader::GetField(const std::string& name) const
 void
 CustomHeader::SetProtocolFieldNumber(uint64_t id)
 {
-    if (m_fields.empty())
+    // Kept even if no field has the index: the fields may come later, and
+    // SetProtocolNumber() refuses an index that none of them reaches. Keeping
+    // the old index instead would make it write another field.
+    if (id >= m_fields.size())
     {
-        NS_LOG_WARN("m_fields is empty! Set protocol number.");
+        NS_LOG_WARN("No protocol field (yet): index " << id << ", " << m_fields.size()
+                                                      << " fields");
     }
-
-    else if (id >= m_fields.size())
-    {
-        NS_LOG_WARN("Invalid protocol number assignment: id = " << id << ", but m_fields size = "
-                                                                << m_fields.size());
-        return;
-    }
-
     m_protocol_index = id;
 }
 
@@ -220,6 +216,23 @@ CustomHeader::GetProtocolNumber()
     }
 
     return m_fields[m_protocol_index].value;
+}
+
+void
+CustomHeader::SetProtocolNumber(uint64_t value)
+{
+    if (m_protocol_index >= m_fields.size())
+    {
+        throw std::out_of_range("No protocol field: index " + std::to_string(m_protocol_index) +
+                                ", " + std::to_string(m_fields.size()) + " fields");
+    }
+    Field& field = m_fields[m_protocol_index];
+    // A shift by 64 bits is undefined: every value fits a 64-bit field
+    if (field.bitWidth < 64 && (value >> field.bitWidth) != 0)
+    {
+        throw std::out_of_range("Value exceeds the maximum allowed by field width.");
+    }
+    field.value = value;
 }
 
 void
@@ -291,23 +304,14 @@ CustomHeader::Serialize(Buffer::Iterator start) const
 uint32_t
 CustomHeader::Deserialize(Buffer::Iterator start)
 {
-    uint32_t totalBits = 0;
-    for (const auto& field : m_fields)
-    {
-        totalBits += field.bitWidth;
-    }
-
-    uint32_t bytesToRead = (totalBits + 7) / 8;
-
-    std::vector<uint8_t> buffer(bytesToRead);
+    uint32_t bytesToRead = GetSerializedSize();
 
     NS_LOG_DEBUG("Deserializing " << bytesToRead << " bytes...");
-    for (uint32_t i = 0; i < bytesToRead; ++i)
-    {
-        buffer[i] = start.ReadU8();
-    }
 
-    uint32_t currentBit = 0;
+    // Read each byte when a field needs its bits (a device reads every custom
+    // header it receives: no buffer to allocate)
+    uint8_t currentByte = 0;
+    uint32_t bitsLeft = 0; // bits of currentByte not read yet
     for (auto& field : m_fields)
     {
         uint32_t bitsToRead = field.bitWidth;
@@ -315,17 +319,18 @@ CustomHeader::Deserialize(Buffer::Iterator start)
 
         while (bitsToRead > 0)
         {
-            uint32_t byteIndex = currentBit / 8;
-            uint32_t bitIndex = currentBit % 8;
+            if (bitsLeft == 0)
+            {
+                currentByte = start.ReadU8();
+                bitsLeft = 8;
+            }
+            uint32_t bitsToReadNow = std::min(bitsLeft, bitsToRead);
 
-            uint32_t freeBits = 8 - bitIndex;
-            uint32_t bitsToReadNow = std::min(freeBits, bitsToRead);
-
-            value = (value << bitsToReadNow) | ((buffer[byteIndex] >> (freeBits - bitsToReadNow)) &
-                                                ((1 << bitsToReadNow) - 1));
+            value = (value << bitsToReadNow) |
+                    ((currentByte >> (bitsLeft - bitsToReadNow)) & ((1 << bitsToReadNow) - 1));
 
             bitsToRead -= bitsToReadNow;
-            currentBit += bitsToReadNow;
+            bitsLeft -= bitsToReadNow;
         }
 
         field.value = value;

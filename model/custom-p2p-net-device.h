@@ -41,6 +41,8 @@
 #include <ns3/udp-header.h>
 
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace ns3
 {
@@ -55,17 +57,6 @@ class CustomP2PNetDevice : public NetDevice
 
     CustomP2PNetDevice();
     virtual ~CustomP2PNetDevice();
-
-    bool RemoveEthernetHeader(Ptr<Packet> p);
-
-    uint16_t GetDstPort(Ptr<Packet> p);
-    bool HandleTransportLayerHeader(Ptr<Packet> p,
-                                    CustomHeader& cus_hd,
-                                    uint16_t protocol,
-                                    bool removeHeader = false);
-    void HandleLayer2(Ptr<Packet> p, CustomHeader& cus_hd, EthernetHeader& eeh_header);
-    void HandleLayer3(Ptr<Packet> p, CustomHeader& cus_hd, EthernetHeader& eeh_header);
-    void HandleLayer4(Ptr<Packet> p, CustomHeader& cus_hd, EthernetHeader& eeh_header);
 
     /**
      * Set the Data Rate used for transmission of packets.  The data rate is
@@ -137,11 +128,44 @@ class CustomP2PNetDevice : public NetDevice
      */
     void Receive(Ptr<Packet> p);
 
+    /**
+     * Turn the custom header on or off; SetCustomHeader() turns it on.
+     *
+     * \param withHeader true: add the custom header (once one is set) to the
+     *        packets for a destination port in [CustomDstPortMin,
+     *        CustomDstPortMax] and take it off the frames that arrive with it
+     */
     void SetWithCustomHeader(bool withHeader);
 
     bool IsWithCustomHeader(void) const;
 
+    /**
+     * Give the device a custom header and turn it on. The two devices of a
+     * link need the same header and port range: each puts the header where
+     * the layer and operator say, and takes it off the frames it receives.
+     *
+     * The device adds the header to IPv4 packets with UDP or TCP for a port in
+     * the range (to the first fragment of a datagram). Where a protocol field
+     * pointed to the header that the custom header now follows or replaces,
+     * that field holds 0xDC and the custom header's protocol field (see
+     * CustomHeader::SetProtocolFieldNumber()) the value the field had: the
+     * EtherType 0x0800 on layer 2 ADD_AFTER and REPLACE and layer 3
+     * ADD_BEFORE, the IP protocol on layer 3 ADD_AFTER and REPLACE and layer 4
+     * ADD_BEFORE. The device writes it into each packet. Layer 3 and 4 REPLACE
+     * cannot be undone: the receiving device drops these frames.
+     *
+     * \param customHeader the header, with its layer and operator; the
+     *        simulation stops if CheckCustomHeader() finds a problem
+     */
     void SetCustomHeader(CustomHeader customHeader);
+
+    /**
+     * \param header a custom header
+     * \return why a device cannot use the header (no field, a layer other than
+     *         2, 3 or 4, an unknown operator, or no protocol field wide enough
+     *         for the protocol number it must hold); empty if it can
+     */
+    static std::string CheckCustomHeader(const CustomHeader& header);
 
     // The remaining methods are documented in ns3::NetDevice*
 
@@ -203,13 +227,6 @@ class CustomP2PNetDevice : public NetDevice
     virtual void SetPromiscReceiveCallback(PromiscReceiveCallback cb);
     virtual bool SupportsSendFrom(void) const;
 
-    uint16_t CheckIfEthernetHeader(Ptr<Packet> p, EthernetHeader& eeh_hd);
-    uint8_t CheckIfIpv4Header(Ptr<Packet> p, Ipv4Header& ip_hd);
-    uint64_t CheckIfArpHeader(Ptr<Packet> p, ArpHeader& arp_hd);
-    uint64_t CheckIfCustomHeader(Ptr<Packet> p);
-    uint64_t CheckIfUdpHeader(Ptr<Packet> p, UdpHeader& udp_hd);
-    uint64_t CheckIfTcpHeader(Ptr<Packet> p, TcpHeader& tcp_hd);
-
   protected:
     /**
      * \brief Handler for MPI receive event
@@ -258,6 +275,15 @@ class CustomP2PNetDevice : public NetDevice
      */
     void AddHeader(Ptr<Packet> p, uint16_t protocolNumber);
 
+    /**
+     * Add the Ethernet header and, to a packet for a port in the range, the
+     * custom header (see SetCustomHeader())
+     * \param p the packet, which starts with its IPv4 (protocolNumber 0x0800)
+     *        or other header
+     * \param source the source MAC address
+     * \param dest the destination MAC address
+     * \param protocolNumber the EtherType of the packet
+     */
     void AddHeader(Ptr<Packet> p, Mac48Address source, Mac48Address dest, uint16_t protocolNumber);
 
     void AddEthernetHeader(Ptr<Packet> p,
@@ -266,17 +292,53 @@ class CustomP2PNetDevice : public NetDevice
                            uint16_t protocolNumber);
 
     /**
-     * Removes, from a packet of data, all headers and trailers that
-     * relate to the protocol implemented by the agent
-     * \param p Packet whose headers need to be processed
-     * \param param An integer parameter that can be set by the function
-     * \return Returns true if the packet should be forwarded up the
-     * protocol stack.
+     * Take the Ethernet header and, with the custom header on, the custom
+     * header off a received frame
+     * \param p the frame; afterwards the packet for the protocol stack
+     * \param param set to the EtherType of the packet
+     * \return false if the device drops the frame
      */
     bool ProcessHeader(Ptr<Packet> p, uint16_t& param);
 
-    /** */
-    void RestoreHeaders(Ptr<Packet> p);
+    /// \return whether the custom header is on and set
+    bool UsesCustomHeader() const;
+
+    /**
+     * \param ipv4 the first bytes of an IPv4 packet
+     * \param bytes how many bytes ipv4 holds (at most the size)
+     * \param size the size of the packet, from its IPv4 header on
+     * \return the size of the UDP or TCP header of a packet that gets the
+     *         custom header (a datagram or its first fragment, with an IPv4
+     *         header without options as ns-3 sends it, for a destination
+     *         port in the range); 0 for any other packet
+     */
+    uint32_t GetTaggedTransportSize(const uint8_t* ipv4, uint32_t bytes, uint32_t size) const;
+
+    /**
+     * Take the custom header off a received frame (with the custom header on)
+     * \param p the frame; afterwards the packet for the protocol stack
+     * \param protocol set to the EtherType of the packet
+     * \return false if the device drops the frame
+     */
+    bool RemoveCustomHeader(Ptr<Packet> p, uint16_t& protocol);
+
+    /**
+     * On layer 2 ADD_BEFORE and REPLACE, nothing points to the custom header
+     * at the start of a frame, and frames for other ports come without it.
+     * \param p a received frame
+     * \return true if the frame is not an Ethernet frame with a packet that
+     *         gets no custom header, and starts with the custom header and
+     *         [an Ethernet header and] an IPv4 packet that gets one
+     */
+    bool StartsWithCustomHeader(Ptr<const Packet> p);
+
+    /**
+     * Drop a received frame with a custom header that the device cannot take
+     * off (layer 3 or 4 REPLACE, or a header put by another layer or operator)
+     * \param reason what the frame has, for the warning
+     * \return false
+     */
+    bool DropCustomFrame(const std::string& reason);
 
     /**
      * Start Sending a Packet Down the Wire.
@@ -474,7 +536,11 @@ class CustomP2PNetDevice : public NetDevice
     Mac48Address m_address; //!< Mac48Address of this NetDevice
 
     bool m_NeedProcessHeader; //!< Identify if the device should take care of custom header
-    CustomHeader m_header;    //!< Custom header
+    CustomHeader m_header;    //!< Custom header; the device sets its protocol field to send it
+    CustomHeader m_rxHeader;  //!< Copy of the custom header that received ones are read into
+    uint32_t m_customHeaderSize{0}; //!< Bytes of the custom header; 0: none set
+    std::vector<uint8_t> m_rxBytes; //!< First bytes of a frame (layer 2 ADD_BEFORE, REPLACE)
+    bool m_rxDropWarned{false};     //!< Whether a dropped custom header frame was reported
 
     NetDevice::ReceiveCallback m_rxCallback;             //!< Receive callback
     NetDevice::PromiscReceiveCallback m_promiscCallback; //!< Receive callback

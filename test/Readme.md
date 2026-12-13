@@ -15,16 +15,16 @@ No environment variable is needed, and suites can run in parallel.
 
 ## Suites
 
-24 suites, 363 test cases (361 with a BMv2 without
+24 suites, 374 test cases (372 with a BMv2 without
 [`patches/bmv2-meter-clock.patch`](../patches/bmv2-meter-clock.patch), see
 `p4-packet`). The first seven do not need BMv2. In an ns-3 of
 [Unison for ns-3](https://github.com/NASA-NJU/UNISON-for-ns-3) configured with
-`--enable-mtp`, `p4-mtp-helper` is built too: 25 suites, 384 test cases;
+`--enable-mtp`, `p4-mtp-helper` is built too: 25 suites, 395 test cases;
 `run-tests.sh` skips it in any other ns-3. `run-tests.sh --no-skip` fails on
 a suite or an example that is not built, as the CI's job with Unison does.
 
 In an ns-3 configured with `--enable-mpi` and with OpenMPI (or another MPI)
-installed, `p4-mpi` is built too: 25 suites, 375 test cases (374 without
+installed, `p4-mpi` is built too: 25 suites, 386 test cases (385 without
 `--enable-examples`). `run-tests.sh` skips it, and the example `p4-mpi`, in an
 ns-3 without `--enable-mpi`, also with `--no-skip`; the CI's job with ns-3.49
 and MPI requires both to pass. Its test that runs the example starts `mpiexec`
@@ -36,7 +36,7 @@ with `OMPI_MCA_rmaps_base_oversubscribe=1`, and runs as root only with
 |---|---|
 | `format-utils` | string and number conversion helpers |
 | `p4-topology-reader` | reading a topology file; blank lines after the header are ignored and missing or malformed links fail the file; a file with a node index out of range, also a negative one, a network function of a switch that does not exist, or a negative count fails, and the network functions are optional; a node without a link is still created; a file that fails creates no node, and a right one creates its nodes in the order of its links; a fat tree needs an even number of pods, at least 2 |
-| `p4-p2p-channel` | the P4 point-to-point channel; short frames on a 100 Gbps link keep the exact line rate; `CustomHeader` fields of 1 to 64 bits take the values that fit, and survive a round trip |
+| `p4-p2p-channel` | the P4 point-to-point channel; short frames on a 100 Gbps link keep the exact line rate; `CustomHeader` fields of 1 to 64 bits take the values that fit, and survive a round trip; `CustomP2PNetDevice` puts a custom header on each layer and operator where the protocol fields say (the field before it names it, 0xDC, and the custom header holds what that field named) and the receiving device takes it off: UDP and TCP (with options), for a port in the range and another, with checksums, and the fragments of a datagram arrive as they were sent; on layer 3 and 4 REPLACE the receiving device drops the frames with the custom header; ICMP passes every placement unchanged; `SetWithCustomHeader (true)` adds no custom header until one is set; a custom header needs a protocol field that exists and is wide enough for the number it holds |
 | `channel-state-test-suite` | the states of the switched-Ethernet channel |
 | `switched-ethernet-host` | the transmit queue of a host device; short frames keep the exact line rate on 100 and 400 Gbps links and at the default rate, 10 Gbps; a link between nodes of two systems (`Node::GetSystemId()`, as a parallel simulator gives them) stops the simulation, between hosts and between switches (each in a child process), and nodes of one system run; as in CSMA, the promiscuous callback gets every frame, without its header and with its packet type, and the receive callback the frames for the host; a P4 switch without a P4 program (NIC mode) has no transmit queue on a switched-Ethernet port, and its `Send()` returns false when no port takes the frame |
 | `p4-queue` | egress queue: capacity, rate, FIFO, per-port rate, priorities; the first element of a rate, per port or for all ports, leaves at once |
