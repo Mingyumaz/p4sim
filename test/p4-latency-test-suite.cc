@@ -47,6 +47,7 @@
 #include "ns3/format-utils.h"
 #include "ns3/link-framing.h"
 #include "ns3/network-module.h"
+#include "ns3/p4-core-psa.h"
 #include "ns3/p4-core-v1model.h"
 #include "ns3/p4-latency-features.h"
 #include "ns3/p4-p2p-helper.h"
@@ -2261,6 +2262,68 @@ class P4OtherSystemQueueTestCase : public TestCase
 
 /**
  * \ingroup p4sim-tests
+ * A rate change from another system cannot schedule a dequeue. If it makes
+ * the head eligible just after a failed dequeue, the switch itself must
+ * retry, even if no more packets arrive.
+ */
+class P4RateChangeRetryTestCase : public TestCase
+{
+  public:
+    P4RateChangeRetryTestCase()
+        : TestCase("A rate change between dequeue and the next time check wakes v1model and PSA")
+    {
+    }
+
+  private:
+    // Reproduce the two replies across the rate change without a thread
+    // race. Stop at the retry, before a packet would enter the egress.
+    class ReadyTree : public P4PifoTreeScheduler
+    {
+      public:
+        bool Dequeue(uint32_t, PacketPtr*, P4DequeueInfo*) override
+        {
+            attempts++;
+            return false;
+        }
+
+        Time GetNextDequeueTime(uint32_t) override
+        {
+            return attempts == 1 ? Time(0) : Time::Max();
+        }
+
+        uint32_t attempts{0}; ///< calls to Dequeue()
+    };
+
+    void DoRun() override
+    {
+        Simulator::Destroy();
+        Ptr<P4SwitchNetDevice> sw = CreateObject<P4SwitchNetDevice>();
+        P4CoreV1model v1model(PeekPointer(sw), false, 0, 8, 8, 8);
+        P4CorePsa psa(PeekPointer(sw), false, 0, 8, 8);
+        v1model.m_threadClocks = true;
+        psa.m_threadClocks = true;
+        auto v1Queues = CreateObject<ReadyTree>();
+        auto psaQueues = CreateObject<ReadyTree>();
+        v1model.SetQueueScheduler(v1Queues);
+        psa.SetQueueScheduler(psaQueues);
+        Simulator::Schedule(MilliSeconds(1), [&]() {
+            v1model.EventDrivenEgressDequeue(1);
+            psa.EventDrivenEgressDequeue(1);
+        });
+        Simulator::Stop(MilliSeconds(1) + TimeStep(1));
+        Simulator::Run();
+        NS_TEST_EXPECT_MSG_EQ(v1Queues->attempts, 2, "v1model lost the wakeup");
+        NS_TEST_EXPECT_MSG_EQ(psaQueues->attempts, 2, "PSA lost the wakeup");
+    }
+
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
  * A runtime call that sets the rate or the depth of an egress queue that holds
  * no packet yet creates the queue. It must not read the simulator's clock: the
  * call runs in a thread of the Thrift server, for which a simulator with a clock
@@ -2894,6 +2957,7 @@ static class P4LatencyTestSuite : public TestSuite
             AddTestCase(new P4OtherSystemQueueTestCase(threadClocks, false), P4SIM_TEST_QUICK);
             AddTestCase(new P4OtherSystemQueueTestCase(threadClocks, true), P4SIM_TEST_QUICK);
         }
+        AddTestCase(new P4RateChangeRetryTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4RuntimeQueueCallTestCase, P4SIM_TEST_QUICK);
     }
 } g_p4LatencyTestSuite;

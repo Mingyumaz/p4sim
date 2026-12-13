@@ -352,6 +352,13 @@ P4CoreV1model::EventDrivenEgressDequeue(uint32_t port)
             pstate.pendingEvent =
                 Simulator::Schedule(delay, &P4CoreV1model::EventDrivenEgressDequeue, this, port);
         }
+        else if (nextEligible != Time::Max() && HasThreadClocks())
+        {
+            // Another system can lift a rate limit between Dequeue() and
+            // GetNextDequeueTime(). It cannot wake this port, so retry now.
+            pstate.pendingEvent =
+                Simulator::ScheduleNow(&P4CoreV1model::EventDrivenEgressDequeue, this, port);
+        }
         return;
     }
 

@@ -257,6 +257,13 @@ P4CorePsa::EventDrivenEgressDequeue(uint32_t port)
                                                       this,
                                                       port);
         }
+        else if (nextEligible != Time::Max() && HasThreadClocks())
+        {
+            // Another system can lift a rate limit between Dequeue() and
+            // GetNextDequeueTime(). It cannot wake this port, so retry now.
+            pstate.pendingEvent =
+                Simulator::ScheduleNow(&P4CorePsa::EventDrivenEgressDequeue, this, port);
+        }
         return;
     }
 
