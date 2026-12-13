@@ -10,6 +10,8 @@
 
 #include "ns3/abort.h"
 #include "ns3/log.h"
+#include "ns3/p4-switch-core.h"
+#include "ns3/simulator.h"
 
 namespace ns3
 {
@@ -44,9 +46,21 @@ P4QueueScheduler::SetWakeCallback(Callback<void, uint32_t> wake)
     m_wake = wake;
 }
 
+Time
+P4QueueScheduler::SimulationNow() const
+{
+    return m_clock ? m_clock->SimulationNow() : Simulator::Now();
+}
+
 void
 P4QueueScheduler::Wake(uint32_t port) const
 {
+    // A rate change from another system must not cancel or schedule the
+    // switch's events. Its next dequeue checks the new rate.
+    if (m_clock && m_clock->IsOutsideOwnEvents())
+    {
+        return;
+    }
     if (!m_wake.IsNull())
     {
         m_wake(port);
@@ -56,6 +70,7 @@ P4QueueScheduler::Wake(uint32_t port) const
 void
 P4QueueScheduler::DoDispose()
 {
+    m_clock = nullptr;
     m_wake = MakeNullCallback<void, uint32_t>();
     Object::DoDispose();
 }
@@ -80,6 +95,10 @@ P4StrictPriorityScheduler::Configure(uint32_t switchId, size_t capacity, size_t 
                                                                             capacity,
                                                                             OneWorker(),
                                                                             nbPriorities);
+    if (HasThreadClocks())
+    {
+        m_queues->m_now = [this] { return SimulationNow(); };
+    }
 }
 
 void

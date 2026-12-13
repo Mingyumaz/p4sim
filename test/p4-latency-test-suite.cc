@@ -50,6 +50,7 @@
 #include "ns3/p4-core-v1model.h"
 #include "ns3/p4-latency-features.h"
 #include "ns3/p4-p2p-helper.h"
+#include "ns3/p4-pifo-tree-scheduler.h"
 #include "ns3/p4-runtime-api.h"
 #include "ns3/p4-switch-core.h"
 #include "ns3/p4-switch-net-device.h"
@@ -1725,7 +1726,7 @@ class SimulationThreadCheck : public DefaultSimulatorImpl
         // Unison has no clock for such a thread either. A runtime call reads
         // the clock on the default simulator, not with a clock per thread
         // (P4SwitchCore::SimulationNow()).
-        if (std::this_thread::get_id() != m_thread)
+        if (FromOtherThread())
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_otherThreadClockReads++;
@@ -1734,12 +1735,17 @@ class SimulationThreadCheck : public DefaultSimulatorImpl
     }
 
   private:
-    /// Count a call named \p name from another thread, or from an event of the
-    /// node of another system
+    /// \return whether the call comes from another thread or system
+    bool FromOtherThread() const
+    {
+        return std::this_thread::get_id() != m_thread ||
+               (m_otherSystemNode != Simulator::NO_CONTEXT && GetContext() == m_otherSystemNode);
+    }
+
+    /// Count a call named \p name from another thread or system
     void Check(const char* name) const
     {
-        if (std::this_thread::get_id() != m_thread ||
-            (m_otherSystemNode != Simulator::NO_CONTEXT && GetContext() == m_otherSystemNode))
+        if (FromOtherThread())
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (m_otherThreadCalls++ == 0)
@@ -2101,6 +2107,150 @@ class P4OtherSystemMeterTestCase : public TestCase
         NS_TEST_EXPECT_MSG_EQ(frames[1].src,
                               (m_threadClocks ? green : yellow),
                               "The meter counted tokens from the wrong time");
+    }
+
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * At 3 ms the switch sends one of two packets. System 1 changes the rate at
+ * 4.5 ms. A priority queue keeps the send time of its second packet (4 ms),
+ * already reached on the single clock but still ahead of the switch's last
+ * sample. A PIFO tree keeps the bits it lacks at the time of the change.
+ * At 4 Mbps it lacks 8000 bits at 3 ms and only 2000 bits at 4.5 ms.
+ */
+class P4OtherSystemQueueTestCase : public TestCase
+{
+  public:
+    /**
+     * \param threadClocks whether each thread has its own clock
+     * \param tree test a PIFO tree instead of strict priority
+     */
+    P4OtherSystemQueueTestCase(bool threadClocks, bool tree)
+        : TestCase(std::string(tree ? "PIFO node rates" : "Queue rate and depth") +
+                   " set by another system " +
+                   (threadClocks ? "with a clock per thread" : "on the default simulator")),
+          m_threadClocks(threadClocks),
+          m_tree(tree)
+    {
+    }
+
+  private:
+    bool m_threadClocks; ///< whether each thread has its own clock
+    bool m_tree;         ///< whether to test a PIFO tree
+
+    void DoRun() override
+    {
+        Simulator::Destroy();
+        Ptr<SimulationThreadCheck> simulator = CreateObject<SimulationThreadCheck>();
+        Simulator::SetImplementation(simulator);
+        Ptr<Node> owner = CreateObject<Node>();
+        Ptr<Node> other = CreateObject<Node>(1);
+        simulator->SetOtherSystemNode(other->GetId());
+
+        // Install the scheduler after choosing the clock. Drive the queues
+        // by hand so the switch reads the clock only through the scheduler.
+        Ptr<P4SwitchNetDevice> sw = CreateObject<P4SwitchNetDevice>();
+        sw->SetNode(owner);
+        sw->SetIfIndex(0);
+        P4CoreV1model core(PeekPointer(sw), false, 0, 8, 8, 8);
+        core.m_threadClocks = m_threadClocks;
+        if (m_tree)
+        {
+            core.SetQueueScheduler(CreateObject<P4PifoTreeScheduler>());
+        }
+        else
+        {
+            core.SetQueueScheduler(CreateObject<P4StrictPriorityScheduler>());
+        }
+        core.InitializeSwitchFromP4Json(GetP4TestPath() + "/cut_through/l2_switch_v1model.json");
+        Ptr<P4QueueScheduler> queues = core.GetQueueScheduler();
+        const std::string initial = CreateTempDirFilename("initial.txt");
+        const std::string change = CreateTempDirFilename("change.txt");
+        std::ofstream(initial) << (m_tree ? "set_node_rate root:4Mbps\n"
+                                          : "set_queue_rate 1000 1\n");
+        std::ofstream(change) << (m_tree ? "set_node_rate root:2Mbps 2/root:1Mbps\n"
+                                         : "set_queue_rate 500 1\nset_queue_depth 4 1\n");
+
+        int status = -1;
+        bool ready = true;
+        Time next;
+        Time nextPort2;
+        Time sample;
+        uint32_t reads = 0;
+        Simulator::ScheduleWithContext(other->GetId(), MilliSeconds(2), [&]() {
+            status = core.LoadFlowTableToSwitch(initial);
+        });
+        Simulator::ScheduleWithContext(owner->GetId(), MilliSeconds(3), [&]() {
+            P4QueueMetadata meta;
+            meta.bytes = 1000;
+            for (uint32_t port = 1; port <= (m_tree ? 2u : 1u); ++port)
+            {
+                P4QueueScheduler::PacketPtr packet;
+                P4QueueScheduler::PacketPtr pushedOut;
+                for (int i = 0; i < 2; ++i)
+                {
+                    packet = core.new_packet_ptr(0, 2 * port + i, 1000, bm::PacketBuffer(1000));
+                    ready &= queues->Enqueue(port, meta, packet, &pushedOut);
+                }
+                P4DequeueInfo info;
+                ready &= queues->Dequeue(port, &packet, &info);
+            }
+        });
+        Simulator::ScheduleWithContext(other->GetId(), MicroSeconds(4500), [&]() {
+            status |= core.LoadFlowTableToSwitch(change);
+            reads = simulator->GetNOtherThreadClockReads();
+            if (!m_tree)
+            {
+                // A read-only probe: the setters themselves need no time.
+                next = queues->GetNextDequeueTime(1);
+            }
+            sample = TimeStep(core.m_clock.load());
+        });
+        Simulator::ScheduleWithContext(owner->GetId(), MicroSeconds(4750), [&]() {
+            if (m_tree)
+            {
+                next = queues->GetNextDequeueTime(1);
+                nextPort2 = queues->GetNextDequeueTime(2);
+            }
+        });
+        Simulator::Stop(MicroSeconds(4800));
+        Simulator::Run();
+
+        NS_TEST_ASSERT_MSG_EQ(status, 0, "A flow-table command failed");
+        NS_TEST_ASSERT_MSG_EQ(ready, true, "Could not queue two packets and send the first");
+        std::string first;
+        const uint32_t calls = simulator->GetNOtherThreadCalls(&first);
+        if (m_threadClocks)
+        {
+            NS_TEST_EXPECT_MSG_EQ(sample, MilliSeconds(3), "Expected the switch's last dequeue");
+            NS_TEST_EXPECT_MSG_EQ(calls, 0, "Another system used Simulator::" << first);
+            NS_TEST_EXPECT_MSG_EQ(reads, 0, "A command read the calling system's clock");
+        }
+        if (m_tree)
+        {
+            NS_TEST_EXPECT_MSG_EQ(next,
+                                  MicroSeconds(m_threadClocks ? 7000 : 5500),
+                                  "Wrong time for the rate on all ports");
+            NS_TEST_EXPECT_MSG_EQ(nextPort2,
+                                  MicroSeconds(m_threadClocks ? 11000 : 6500),
+                                  "Wrong time for the port's own rate");
+            if (!m_threadClocks)
+            {
+                NS_TEST_EXPECT_MSG_GT(calls, 0, "The rate change did not wake the port");
+            }
+        }
+        else
+        {
+            NS_TEST_EXPECT_MSG_EQ(reads, 0, "Setting rate or depth read a clock");
+            NS_TEST_EXPECT_MSG_EQ(queues->GetRate(1, 0), 500, "Rate not set");
+            NS_TEST_EXPECT_MSG_EQ(queues->GetCapacity(1, 0), 4, "Depth not set");
+            NS_TEST_EXPECT_MSG_EQ(next, MilliSeconds(m_threadClocks ? 4 : 0), "Queue eligibility");
+        }
     }
 
     void DoTeardown() override
@@ -2738,6 +2888,11 @@ static class P4LatencyTestSuite : public TestSuite
         {
             AddTestCase(new P4OtherSystemMeterTestCase(true), P4SIM_TEST_QUICK);
             AddTestCase(new P4OtherSystemMeterTestCase(false), P4SIM_TEST_QUICK);
+        }
+        for (bool threadClocks : {true, false})
+        {
+            AddTestCase(new P4OtherSystemQueueTestCase(threadClocks, false), P4SIM_TEST_QUICK);
+            AddTestCase(new P4OtherSystemQueueTestCase(threadClocks, true), P4SIM_TEST_QUICK);
         }
         AddTestCase(new P4RuntimeQueueCallTestCase, P4SIM_TEST_QUICK);
     }

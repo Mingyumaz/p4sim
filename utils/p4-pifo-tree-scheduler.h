@@ -14,6 +14,7 @@
 #include "ns3/p4-queue-scheduler.h"
 
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -280,7 +281,18 @@ class P4PifoTreeScheduler : public P4QueueScheduler
     void WakeAll() const;
 
     /// \return the simulation time in ns, the clock of the trees
-    static uint64_t Now();
+    uint64_t Now() const;
+
+    /// A flow-table command can change a tree while its switch handles a
+    /// packet. Wake() can call back into the tree to ask when to dequeue.
+    /// \return the lock on the trees and their settings with a clock per thread
+    std::unique_lock<std::recursive_mutex> LockTrees() const
+    {
+        return HasThreadClocks() ? std::unique_lock<std::recursive_mutex>(m_mutex)
+                                 : std::unique_lock<std::recursive_mutex>();
+    }
+
+    mutable std::recursive_mutex m_mutex; ///< See LockTrees()
 
     /// \return the latest time of a waiting element, in ns: the end of ns-3's
     ///         time at its resolution

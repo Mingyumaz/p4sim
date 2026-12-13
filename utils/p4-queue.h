@@ -20,8 +20,10 @@
 
 #include "ns3/simulator.h"
 
+#include <algorithm>
 #include <bm/bm_sim/packet.h>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <queue>
@@ -256,7 +258,7 @@ class NSQueueingLogicPriRL
         if (w_info.size == 0)
             return;
 
-        Time now = Simulator::Now();
+        Time now = get_time();
         bool found = false;
         size_t best_pri = 0;
         size_t best_port = 0;
@@ -313,7 +315,6 @@ class NSQueueingLogicPriRL
     {
         auto& q_info = get_queue(queue_id);
         auto& q_info_pri = q_info.at(priority);
-        // Time now = Simulator::Now ();
         return q_info_pri.pkt_delay_time;
     }
 
@@ -331,7 +332,7 @@ class NSQueueingLogicPriRL
     Time get_next_tp_all_ports()
     {
         LockType lock(mutex);
-        Time now = Simulator::Now();
+        Time now = get_time();
         Time next = Time::Max(); // sentinel: no packets queued anywhere
 
         for (auto& kv : queues_info)
@@ -371,7 +372,7 @@ class NSQueueingLogicPriRL
         if (q_info.size == 0)
             return Time::Max();
 
-        Time now = Simulator::Now();
+        Time now = get_time();
         Time next = Time::Max();
 
         for (size_t pri = nb_priorities; pri-- > 0;)
@@ -390,7 +391,7 @@ class NSQueueingLogicPriRL
      * @brief Dequeue the next rate-eligible packet for a specific egress port.
      *
      * Scans priority queues high-to-low and pops the first packet whose
-     * send timestamp <= Simulator::Now(). Returns immediately (no blocking)
+     * send timestamp is not after now. Returns immediately (no blocking)
      * if no eligible packet exists.
      *
      * @param port     The egress port (= queue_id) to dequeue from.
@@ -408,7 +409,7 @@ class NSQueueingLogicPriRL
         if (q_info.size == 0)
             return;
 
-        Time now = Simulator::Now();
+        Time now = get_time();
         size_t worker_id = map_to_worker(port);
         auto& w_info = workers_info.at(worker_id);
 
@@ -756,18 +757,26 @@ class NSQueueingLogicPriRL
         return queues_info.at(queue_id);
     }
 
+    friend class P4StrictPriorityScheduler;
+    std::function<Time()> m_now; ///< The switch's clock, only with a clock per thread
+
+    /// @return the simulation time for this queue
+    Time get_time() const
+    {
+        return m_now ? m_now() : Simulator::Now();
+    }
+
     Time get_next_tp(const QueueInfoPri& q_info_pri)
     {
         // Calculate when the next step should be sent. The first packet of a
         // queue is not held back, whatever rate the queue had when it was
         // created (a runtime call that sets its rate or depth may create it).
+        const Time now = get_time();
         if (!q_info_pri.sent_any)
         {
-            return Simulator::Now();
+            return now;
         }
-        return (Simulator::Now() > q_info_pri.last_sent + q_info_pri.pkt_delay_time)
-                   ? Simulator::Now()
-                   : q_info_pri.last_sent + q_info_pri.pkt_delay_time;
+        return std::max(now, q_info_pri.last_sent + q_info_pri.pkt_delay_time);
     }
 
     template <typename Function>

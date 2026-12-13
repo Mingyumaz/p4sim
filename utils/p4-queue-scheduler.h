@@ -23,6 +23,8 @@
 namespace ns3
 {
 
+class P4SwitchCore;
+
 /**
  * \ingroup p4sim
  * A field of the P4 program's user metadata that the switch reads or writes for
@@ -258,6 +260,15 @@ class P4QueueScheduler : public Object
     void SetWakeCallback(Callback<void, uint32_t> wake);
 
   protected:
+    /// \return whether the switch has a clock per thread
+    bool HasThreadClocks() const
+    {
+        return m_clock != nullptr;
+    }
+
+    /// \return the switch's simulation time, or the simulator's for a scheduler on its own
+    Time SimulationNow() const;
+
     /**
      * \brief Tell the switch that the next packet of \p port may leave at
      * another time (SetWakeCallback())
@@ -276,6 +287,8 @@ class P4QueueScheduler : public Object
     void DoDispose() override;
 
   private:
+    friend class P4SwitchCore;       ///< Installs the clock before Configure()
+    P4SwitchCore* m_clock{nullptr};  ///< Only with a clock per thread, until DoDispose()
     Callback<void, uint32_t> m_wake; ///< SetWakeCallback()
 };
 

@@ -2362,6 +2362,8 @@ P4SwitchCore::SetQueueScheduler(Ptr<P4QueueScheduler> scheduler)
     NS_ABORT_MSG_IF(m_queuesStarted,
                     "Switch ID " << m_p4SwitchId
                                  << ": SetQueueScheduler() after the switch has started");
+    // With a single clock the queues keep reading Simulator::Now() directly.
+    scheduler->m_clock = HasThreadClocks() ? this : nullptr;
     scheduler->Configure(m_p4SwitchId, m_queueBufferSize, m_nbQueuesPerPort);
     scheduler->SetWakeCallback(MakeCallback(&P4SwitchCore::QueuesChanged, this));
     if (m_queueScheduler && m_queueScheduler != scheduler)
