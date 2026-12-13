@@ -11,7 +11,6 @@
 #include "ns3/abort.h"
 #include "ns3/data-rate.h"
 #include "ns3/log.h"
-#include "ns3/simulator.h"
 #include "ns3/string.h"
 
 #include <algorithm>
@@ -392,6 +391,7 @@ P4PifoTreeScheduler::GetOutputFields() const
 size_t
 P4PifoTreeScheduler::GetEnqueueDepth(uint32_t port, const P4QueueMetadata& meta) const
 {
+    auto lock = LockTrees();
     const Tree* tree = FindTree(port);
     uint64_t leaf = meta.fields[0]; // LeafField
     return tree && leaf < m_shape.GetLeaves() ? tree->LeafSize(static_cast<uint32_t>(leaf)) : 0;
@@ -403,6 +403,7 @@ P4PifoTreeScheduler::Enqueue(uint32_t port,
                              PacketPtr& packet,
                              PacketPtr* /* pushedOut */)
 {
+    auto lock = LockTrees();
     uint64_t leaf = meta.fields[0]; // LeafField
     if (leaf >= m_shape.GetLeaves())
     {
@@ -463,6 +464,7 @@ P4PifoTreeScheduler::Enqueue(uint32_t port,
 bool
 P4PifoTreeScheduler::Dequeue(uint32_t port, PacketPtr* packet, P4DequeueInfo* info)
 {
+    auto lock = LockTrees();
     auto it = m_trees.find(port);
     uint32_t leaf = 0;
     Tree::Ranks popped{};
@@ -482,6 +484,7 @@ P4PifoTreeScheduler::Dequeue(uint32_t port, PacketPtr* packet, P4DequeueInfo* in
 Time
 P4PifoTreeScheduler::GetNextDequeueTime(uint32_t port)
 {
+    auto lock = LockTrees();
     auto it = m_trees.find(port);
     if (it == m_trees.end())
     {
@@ -498,9 +501,9 @@ P4PifoTreeScheduler::GetNextDequeueTime(uint32_t port)
 }
 
 uint64_t
-P4PifoTreeScheduler::Now()
+P4PifoTreeScheduler::Now() const
 {
-    return static_cast<uint64_t>(Simulator::Now().GetNanoSeconds());
+    return static_cast<uint64_t>(SimulationNow().GetNanoSeconds());
 }
 
 uint64_t
@@ -512,6 +515,7 @@ P4PifoTreeScheduler::MaxTime()
 size_t
 P4PifoTreeScheduler::GetSize(uint32_t port) const
 {
+    auto lock = LockTrees();
     const Tree* tree = FindTree(port);
     return tree ? tree->Size() : 0;
 }
@@ -519,6 +523,7 @@ P4PifoTreeScheduler::GetSize(uint32_t port) const
 uint64_t
 P4PifoTreeScheduler::GetDrops() const
 {
+    auto lock = LockTrees();
     uint64_t drops = m_leafDrops;
     for (const auto& kv : m_trees)
     {
@@ -537,6 +542,7 @@ P4PifoTreeScheduler::SetCapacity(size_t /* port */, size_t /* priority */, size_
 int
 P4PifoTreeScheduler::SetPortCapacity(size_t port, size_t packets)
 {
+    auto lock = LockTrees();
     GetTree(port).SetCapacity(packets);
     return 0;
 }
@@ -544,6 +550,7 @@ P4PifoTreeScheduler::SetPortCapacity(size_t port, size_t packets)
 int
 P4PifoTreeScheduler::SetAllCapacities(size_t packets)
 {
+    auto lock = LockTrees();
     m_capacity = packets;
     for (auto& kv : m_trees)
     {
@@ -576,6 +583,7 @@ P4PifoTreeScheduler::SetAllRates(uint64_t /* pps */)
 size_t
 P4PifoTreeScheduler::GetCapacity(size_t port, size_t /* priority */) const
 {
+    auto lock = LockTrees();
     const Tree* tree = FindTree(port);
     return tree ? tree->GetCapacity() : m_capacity;
 }
@@ -595,12 +603,14 @@ P4PifoTreeScheduler::GetShape() const
 uint64_t
 P4PifoTreeScheduler::GetLeafDrops() const
 {
+    auto lock = LockTrees();
     return m_leafDrops;
 }
 
 uint64_t
 P4PifoTreeScheduler::GetNodeDrops(const std::string& node) const
 {
+    auto lock = LockTrees();
     uint32_t n = NodeIndex(node, "GetNodeDrops");
     uint64_t drops = 0;
     for (const auto& kv : m_trees)
@@ -616,6 +626,7 @@ P4PifoTreeScheduler::SetNodeRate(uint32_t port,
                                  DataRate rate,
                                  uint64_t burst)
 {
+    auto lock = LockTrees();
     NS_LOG_FUNCTION(this << port << node << rate << burst);
     uint32_t n = NodeIndex(node, "SetNodeRate");
     const uint64_t bitRate = rate.GetBitRate();
@@ -653,6 +664,7 @@ P4PifoTreeScheduler::SetAllPortsRate(uint32_t node,
                                      uint64_t burst,
                                      const std::set<size_t>& except)
 {
+    auto lock = LockTrees();
     m_nodeRates.erase(std::remove_if(m_nodeRates.begin(),
                                      m_nodeRates.end(),
                                      [node](const NodeRate& r) { return r.node == node; }),
@@ -674,6 +686,7 @@ P4PifoTreeScheduler::SetAllPortsRate(uint32_t node,
 std::pair<DataRate, uint64_t>
 P4PifoTreeScheduler::GetNodeRate(uint32_t port, const std::string& node) const
 {
+    auto lock = LockTrees();
     uint32_t n = NodeIndex(node, "GetNodeRate");
     if (const Tree* tree = FindTree(port))
     {
@@ -690,6 +703,7 @@ P4PifoTreeScheduler::GetNodeRate(uint32_t port, const std::string& node) const
 void
 P4PifoTreeScheduler::SetNodeLimit(uint32_t port, const std::string& node, size_t packets)
 {
+    auto lock = LockTrees();
     NS_LOG_FUNCTION(this << port << node << packets);
     uint32_t n = NodeIndex(node, "SetNodeLimit");
     const size_t limit = packets > 0 ? packets : SIZE_MAX;
@@ -715,6 +729,7 @@ P4PifoTreeScheduler::SetNodeLimit(uint32_t port, const std::string& node, size_t
 void
 P4PifoTreeScheduler::SetNodeLimit(const std::string& node, size_t packets)
 {
+    auto lock = LockTrees();
     NS_LOG_FUNCTION(this << node << packets);
     uint32_t n = NodeIndex(node, "SetNodeLimit");
     const size_t limit = packets > 0 ? packets : SIZE_MAX;
@@ -807,6 +822,7 @@ P4PifoTreeScheduler::SetNodeLimits(const std::string& text)
 size_t
 P4PifoTreeScheduler::GetNodeLimit(uint32_t port, const std::string& node) const
 {
+    auto lock = LockTrees();
     uint32_t n = NodeIndex(node, "GetNodeLimit");
     size_t limit = SIZE_MAX;
     if (const Tree* tree = FindTree(port))
@@ -934,6 +950,7 @@ P4PifoTreeScheduler::FindTree(size_t port) const
 void
 P4PifoTreeScheduler::WarnIgnored(const std::string& command)
 {
+    auto lock = LockTrees();
     if (m_warned.insert(command).second)
     {
         std::cerr << "P4sim warning: switch " << m_switchId << ": " << command

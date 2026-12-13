@@ -80,6 +80,7 @@ P4PifoScheduler::GetInputFields() const
 size_t
 P4PifoScheduler::GetEnqueueDepth(uint32_t port, const P4QueueMetadata& /* meta */) const
 {
+    auto lock = LockQueues();
     return m_pifos->Size(port);
 }
 
@@ -89,6 +90,7 @@ P4PifoScheduler::Enqueue(uint32_t port,
                          PacketPtr& packet,
                          PacketPtr* pushedOut)
 {
+    auto lock = LockQueues();
     uint64_t rank = meta.fields[0]; // RankField
     bool queued = m_pifos->Push(port, rank, packet, pushedOut);
     NS_LOG_DEBUG("Switch " << m_switchId << ", port " << port << ": rank " << rank
@@ -100,6 +102,7 @@ P4PifoScheduler::Enqueue(uint32_t port,
 bool
 P4PifoScheduler::Dequeue(uint32_t port, PacketPtr* packet, P4DequeueInfo* info)
 {
+    auto lock = LockQueues();
     if (!m_pifos->Pop(port, packet))
     {
         return false;
@@ -112,18 +115,21 @@ P4PifoScheduler::Dequeue(uint32_t port, PacketPtr* packet, P4DequeueInfo* info)
 Time
 P4PifoScheduler::GetNextDequeueTime(uint32_t port)
 {
+    auto lock = LockQueues();
     return m_pifos->Size(port) > 0 ? Time(0) : Time::Max(); // no rate limits
 }
 
 size_t
 P4PifoScheduler::GetSize(uint32_t port) const
 {
+    auto lock = LockQueues();
     return m_pifos->Size(port);
 }
 
 uint64_t
 P4PifoScheduler::GetDrops() const
 {
+    auto lock = LockQueues();
     return m_pifos->GetTotalDrops();
 }
 
@@ -137,6 +143,7 @@ P4PifoScheduler::SetCapacity(size_t /* port */, size_t /* priority */, size_t /*
 int
 P4PifoScheduler::SetPortCapacity(size_t port, size_t packets)
 {
+    auto lock = LockQueues();
     m_pifos->SetCapacity(port, packets);
     return 0;
 }
@@ -144,6 +151,7 @@ P4PifoScheduler::SetPortCapacity(size_t port, size_t packets)
 int
 P4PifoScheduler::SetAllCapacities(size_t packets)
 {
+    auto lock = LockQueues();
     m_pifos->SetCapacityForAll(packets);
     return 0;
 }
@@ -172,6 +180,7 @@ P4PifoScheduler::SetAllRates(uint64_t /* pps */)
 size_t
 P4PifoScheduler::GetCapacity(size_t port, size_t /* priority */) const
 {
+    auto lock = LockQueues();
     return m_pifos->GetCapacity(port);
 }
 
@@ -184,6 +193,7 @@ P4PifoScheduler::GetRate(size_t /* port */, size_t /* priority */) const
 void
 P4PifoScheduler::WarnIgnored(const std::string& command)
 {
+    auto lock = LockQueues();
     if (m_warned.insert(command).second)
     {
         std::cerr << "P4sim warning: switch " << m_switchId << ": " << command

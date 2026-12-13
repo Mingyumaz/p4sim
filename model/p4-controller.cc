@@ -4,6 +4,7 @@
 #include "ns3/log.h"
 #include <algorithm>
 #include <iostream>
+#include <mutex>
 #include <optional>
 
 namespace ns3 {
@@ -21,6 +22,15 @@ std::optional<P4RuntimeApi> RuntimeApiOf(const Ptr<P4SwitchNetDevice> &sw) {
     return std::nullopt;
   }
   return P4RuntimeApi(*core);
+}
+
+// Controllers can share a switch, and one controller can view several
+// switches. Protect both paths while a callback takes a copy or replaces one.
+std::unique_lock<std::mutex> LockPaths(const Ptr<P4SwitchNetDevice> &sw) {
+  static std::mutex mutex;
+  auto *core = sw->GetCore();
+  return core && core->HasThreadClocks() ? std::unique_lock<std::mutex>(mutex)
+                                         : std::unique_lock<std::mutex>();
 }
 
 } // namespace
@@ -128,10 +138,13 @@ void P4Controller::ViewP4SwitchFlowTableInfo(uint32_t index) {
   }
 
   Ptr<P4SwitchNetDevice> sw = m_connectedSwitches[index];
-  auto view = m_viewFlowTablePaths.find(index);
-  std::string path = view != m_viewFlowTablePaths.end()
-                         ? view->second
-                         : sw->GetFlowTablePath();
+  std::string path;
+  {
+    auto lock = LockPaths(sw);
+    auto view = m_viewFlowTablePaths.find(index);
+    path = view != m_viewFlowTablePaths.end() ? view->second
+                                              : sw->GetFlowTablePath();
+  }
   std::ifstream file(path);
 
   if (!file.is_open()) {
@@ -2171,6 +2184,7 @@ void P4Controller::SetP4SwitchViewFlowTablePath(
     NS_LOG_WARN("Invalid switch index " << index);
     return;
   }
+  auto lock = LockPaths(m_connectedSwitches[index]);
   m_viewFlowTablePaths[index] = viewFlowTablePath;
 }
 
@@ -2181,6 +2195,7 @@ void P4Controller::SetP4SwitchFlowTablePath(size_t index,
     NS_LOG_WARN("Invalid switch index " << index);
     return;
   }
+  auto lock = LockPaths(m_connectedSwitches[index]);
   m_connectedSwitches[index]->SetFlowTablePath(flowTablePath);
 }
 

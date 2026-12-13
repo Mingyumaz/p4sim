@@ -53,6 +53,9 @@ class TServer;
 
 class P4RuntimeCallTestCase;
 class P4OtherSystemCallTestCase;
+class P4OtherSystemMeterTestCase;
+class P4OtherSystemQueueTestCase;
+class P4RateChangeRetryTestCase;
 class P4ThriftQueuedCallTestCase;
 class P4ThriftLockProbe;
 class P4WarnOnceThreadsTestCase;
@@ -1105,12 +1108,22 @@ class P4SwitchCore : public bm::Switch
     /// Put their switch into the mode of a simulator with a clock per thread
     friend class ::P4RuntimeCallTestCase;
     friend class ::P4OtherSystemCallTestCase;
+    friend class ::P4OtherSystemMeterTestCase;
+    friend class ::P4OtherSystemQueueTestCase;
+    friend class ::P4RateChangeRetryTestCase;
     /// Holds the service lock while a write queues and the switch starts stopping
     friend class ::P4ThriftQueuedCallTestCase;
     /// Tells whether a call holds the service lock
     friend class ::P4ThriftLockProbe;
     /// Calls WarnOnce() from several threads
     friend class ::P4WarnOnceThreadsTestCase;
+
+    /// Serialize runtime calls with other systems only on a simulator with per-thread clocks.
+    std::unique_lock<std::mutex> LockForSystems(std::mutex& mutex) const
+    {
+        return HasThreadClocks() ? std::unique_lock<std::mutex>(mutex)
+                                 : std::unique_lock<std::mutex>();
+    }
 
     /// Look up the scheduler's input and output fields in the loaded program;
     /// end the simulation if one is missing
@@ -1280,6 +1293,7 @@ class P4SwitchCore : public bm::Switch
         Address destination; //!< its destination address
     };
 
+    std::mutex m_configMutex; ///< Guards transitions between load, swap request and swap
     std::atomic<bool> m_newConfigLoaded{false}; //!< load_new_config() succeeded, no swap since
     std::atomic<bool> m_swapPending{false};     //!< swap_configs() waits for the switch to empty
     std::deque<HeldFrame> m_heldFrames;         //!< frames that arrived while a swap waited
