@@ -27,7 +27,7 @@ namespace ns3
  * smallest rank, and of items with the same rank the one that came first. A
  * full PIFO drops by its policy: the item with the largest rank, which may be
  * the arriving one (LARGEST_RANK), or the arriving one (ARRIVING, tail drop).
- * The queues of P4PifoScheduler; ns-3 is single-threaded, so there is no lock.
+ * P4PifoScheduler serializes access when systems run on different threads.
  *
  * @tparam T the item, such as std::unique_ptr<bm::Packet>; movable and
  *         default-constructible

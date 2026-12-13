@@ -13,6 +13,7 @@
 #include "ns3/p4-queue-scheduler.h"
 
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 
@@ -81,6 +82,14 @@ class P4PifoScheduler : public P4QueueScheduler
     /// Print once per command that \p command does not apply to PIFOs
     void WarnIgnored(const std::string& command);
 
+    /// A command on another system can change capacities during packet processing.
+    std::unique_lock<std::mutex> LockQueues() const
+    {
+        return HasThreadClocks() ? std::unique_lock<std::mutex>(m_mutex)
+                                 : std::unique_lock<std::mutex>();
+    }
+
+    mutable std::mutex m_mutex;                     ///< See LockQueues()
     std::string m_rankField;                        ///< "RankField" attribute
     DropPolicy m_dropPolicy{DROP_LARGEST_RANK};     ///< "DropPolicy" attribute
     uint32_t m_switchId{0};                         ///< for messages
