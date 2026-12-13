@@ -18,17 +18,21 @@ P4sim runs P4 programs in the [ns-3 network simulator](https://www.nsnam.org/): 
 
 P4sim is open-source software licensed under the Apache License 2.0; some files are under GPL-2.0-only (see [License](#license)).
 
-### Key Features
+## Key Features
 
 * **BMv2 behaviour**: the pipeline is [BMv2](https://github.com/p4lang/behavioral-model), the reference model of the P4 community. P4 programs written for BMv2 run unchanged, for v1model, PSA and PNA, and so do their flow-table files (on PNA without the time commands of `pna_nic_CLI`).
-* **ns-3 integration**: topology, traffic and timing come from ns-3 (ns-3.39 to ns-3.49), so P4sim combines with the other ns-3 modules.
-* **Timing**: links serialise every frame at their data rate, a congested port sends back to back at its line rate, and the pipeline can have a packet rate (`SwitchRate`) and a latency (`PipelineDelay`). Optional: a port queue after the egress (`TransferBufferSize`), and a traffic manager with virtual output queues that models the fabric of a switch.
-* **Control plane**: flow-table files at start-up; during the simulation, `P4Controller` changes tables, counters, meters, registers and mirroring sessions, learns from `digest()` records and swaps the P4 program.
+* **ns-3 integration**: topology, traffic and timing come from ns-3 (ns-3.39 to ns-3.49), so P4sim combines with the other ns-3 modules, such as TCP and its congestion control, traffic control, `FlowMonitor` and NetAnim.
+* **Ports and topologies**: switched-Ethernet ports model the port of a switch, with its own queues and, optionally, the Ethernet overhead on the wire; any ns-3 device, such as CSMA or point-to-point, can be a bridge port. Networks come from topology files, or from a generator of k-ary fat trees and their flow tables.
+* **Timing**: links serialise every frame at their data rate, a congested port sends back to back at its line rate, and the pipeline can have a packet rate (`SwitchRate`) and a latency (`PipelineDelay`). Target profiles give the per-packet latency of a Tofino-like pipeline, by a published model, or of a zero-buffer cut-through switch ([doc/latency-model.md](doc/latency-model.md)).
+* **Queues and congestion**: per port of a v1model or PSA switch, BMv2's eight strict-priority queues, a PIFO, or a PIFO tree with shaping, whose ranks the P4 program computes, and a port queue after the egress (`TransferBufferSize`); on v1model also a traffic manager with virtual output queues that models the fabric of a switch. A v1model program sees the queue depth and the time in the queue (`enq_qdepth`, `deq_timedelta`), so it can mark ECN, drop early (RED, CoDel) or report INT, and the congestion control of ns-3's TCP at the hosts reacts ([examples](#examples)).
+* **Control plane**: flow-table files at start-up; during the simulation, `P4Controller` changes tables, counters, meters, registers and mirroring sessions, learns from `digest()` records and swaps the P4 program. A learning table can model the capacity, eviction, aging and learning delay of a target.
+* **Debugging and reproducibility**: the network runs on simulated time, not on the wall clock. A breakpoint in a debugger stops all of it, and nothing in it moves on while you look, unlike an emulation in real time; a function scheduled at any simulated time can print the tables, counters, registers and meters of a switch (`P4Controller`). BMv2's log follows every packet through the pipeline (`BmLogLevel=trace`), and pcap files and trace sources show the frames. The same seed and run number give the same results ([doc/switch.md](doc/switch.md#time-and-random-numbers-in-the-p4-program)).
 * **Scale**: built for large networks and high traffic rates, and optionally in parallel, in several threads with Unison for ns-3 or in several MPI processes ([doc/parallel.md](doc/parallel.md)). On eight cores, eight threads ran the traffic of a k=8 fat tree 6.8 times as fast as ns-3's default simulator ([doc/performance.md](doc/performance.md#parallel-runs)).
+* **Tested**: the CI builds P4sim with ns-3.39, ns-3.49, ns-3.49 with MPI, and Unison for ns-3, and runs every test suite and example in each ([test/Readme.md](test/Readme.md)).
 
 ---
 
-### Architectural Overview
+## Architectural Overview
 
 <p align="center">
   <img src="./doc/figures/p4sim-architecture.drawio.svg" width="900" alt="Architecture of P4sim: a P4SwitchNetDevice with its control plane, the P4SwitchCore pipeline on BMv2, bridge ports (left) and switched-Ethernet ports (right)">
@@ -44,18 +48,6 @@ A `P4SwitchNetDevice` runs a P4 program on BMv2 inside the simulation. The figur
 4. **The control plane.** At start-up, the switch runs the flow-table file (`FlowTablePath`), commands of the runtime CLI of its architecture, in the process, as the CLI would (`FlowTableLoader`). During the simulation, `P4Controller` changes tables, counters, meters, registers and mirroring sessions through `P4RuntimeApi`, learns from `digest()` records and swaps the P4 program.
 
 The figure is an editable draw.io SVG: open [doc/figures/p4sim-architecture.drawio.svg](doc/figures/p4sim-architecture.drawio.svg) in [draw.io](https://www.drawio.com/) to change it.
-
-Branches: `main` holds P4sim 2.x; version 2.0 added the switched-Ethernet ports, the event-driven egress (v1model, PSA and PNA), the traffic manager and `PipelineDelay`. `main-deprecated` keeps the 1.x line (v1.0.0 and its later fixes, bridge ports only); it gets no more changes.
-
-### Publications
-
-- Mingyu Ma, Giang T. Nguyen. **"P4sim: Programming Protocol-independent Packet Processors in ns-3."** 2025. [[ACM DL]](https://dl.acm.org/doi/10.1145/3747204.3747210) [[arXiv]](https://arxiv.org/abs/2503.17554)
-- **Reproducibility artifact:** [p4sim-artifact-icns3](https://github.com/HapCommSys/p4sim-artifact-icns3) — accepted at the 2025 International Conference on ns-3 (ICNS3).
-
-Our implementation builds upon the P4-driven Network Simulator Module described in:
-
-- Bai, Jiasong, *et al.* **"NS4: Enabling programmable data plane simulation."** Proc. of the Symposium on SDN Research, pp. 1–7, 2018. [[ACM DL]](https://dl.acm.org/doi/abs/10.1145/3185467.3185470)
-- Fan, Chengze, *et al.* **"NS4: A P4-driven network simulator."** Proc. of the SIGCOMM Posters and Demos, pp. 105–107, 2017. [[ACM DL]](https://dl.acm.org/doi/10.1145/3123878.3132002)
 
 ---
 
@@ -103,6 +95,20 @@ cd ~/workdir/ns3.39
 ```
 
 **[doc/getting-started.md](doc/getting-started.md)** continues from here: change the flow table and the P4 program of `p4-hello`, then write your own. [doc/examples.md](doc/examples.md) lists the examples and [test/Readme.md](test/Readme.md) the test suites. P4sim reads the P4 files (programs, flow tables, topologies) from the p4sim folder of the build, so no path needs to be set, and several ns-3 trees can live side by side. Earlier versions asked you to set `P4SIM_DIR` in `~/.bashrc`; it is no longer needed.
+
+### Branches
+
+`main` holds P4sim 2.x; version 2.0 added the switched-Ethernet ports, the event-driven egress (v1model, PSA and PNA), the traffic manager and `PipelineDelay`. `main-deprecated` keeps the 1.x line (v1.0.0 and its later fixes, bridge ports only); it gets no more changes.
+
+---
+
+## P4sim Development Workflow
+
+1. **Write the P4 program** (headers, parser, tables, controls).
+2. **Compile it** with `p4c` into a JSON file for BMv2.
+3. **Write an ns-3 script** (in `scratch/` or `examples/`) that installs P4 switches on nodes.
+4. **Fill the tables**: with a flow-table file at start-up, or with `P4Controller` during the simulation.
+5. **Run it** and measure throughput, latency, or packet traces.
 
 ---
 
@@ -154,45 +160,37 @@ A switch has two kinds of port, which can be mixed. The port number is the order
 
 ---
 
-## P4sim Development Workflow
-
-1. **Write the P4 program** (headers, parser, tables, controls).
-2. **Compile it** with `p4c` into a JSON file for BMv2.
-3. **Write an ns-3 script** (in `scratch/` or `examples/`) that installs P4 switches on nodes.
-4. **Fill the tables**: with a flow-table file at start-up, or with `P4Controller` during the simulation.
-5. **Run it** and measure throughput, latency, or packet traces.
-
----
-
 ## Examples
 
-[doc/examples.md](doc/examples.md) describes all 42 examples (one more in an ns-3 of Unison with `--enable-mtp`, and one more with `--enable-mpi`), and [doc/tutorials.md](doc/tutorials.md) maps the exercises of [p4lang/tutorials](https://github.com/p4lang/tutorials) to them. A selection:
+[doc/examples.md](doc/examples.md) describes all 42 examples (one more in an ns-3 of Unison with `--enable-mtp`, and one more with `--enable-mpi`), and [doc/tutorials.md](doc/tutorials.md) maps the exercises of [p4lang/tutorials](https://github.com/p4lang/tutorials) to them. A selection, by topic:
 
-| Example | Description |
-|---|---|
-| `p4-hello` | The first example, and a test bed for own P4 programs without C++ |
-| `p4-v1model-ipv4-forwarding` | Two hosts and a switch with IPv4 forwarding (v1model) |
-| `p4-v1model-ipv4-forwarding-bridge` | The same over point-to-point or CSMA bridge ports |
-| `p4-psa-ipv4-forwarding`, `p4-pna-ipv4-forwarding` | The same with PSA and PNA |
-| `p4-psa-meter`, `p4-psa-ecmp` | PSA externs: a policer with `Meter` and `Counter`, ECMP with `Hash` |
-| `p4-basic-example` | Four hosts and four switches (p4lang tutorial `basic`) |
-| `p4-basic-controller` | Flow entries changed by `P4Controller` during the simulation |
-| `p4-l2-learning` | L2 learning: `P4Controller` fills the tables from the digests of the switch |
-| `p4-basic-tunnel` | A tunnel with a custom header |
-| `p4-firewall` | A stateful TCP firewall |
-| `p4-ecn`, `p4-mri`, `p4-multicast` | The p4lang tutorials `ecn`, `mri` and `multicast`, with their solutions unchanged; they also check your own solution |
-| `p4-int` | In-band network telemetry (INT-MD over UDP): hop latency and queue of each switch, reported to a collector |
-| `p4-spine-leaf-topo` | A spine-leaf network with ECMP load balancing |
-| `p4-topo-fattree` | A generated k-ary fat tree with its flow tables |
-| `p4-priority-queues` | Strict-priority queues, with the classification in the P4 program |
-| `p4-latency` | What makes up the one-way delay through a P4 switch |
-| `p4-codel`, `p4-red` | Active queue management in the egress, as programmable switches do it: CoDel, and RED with ECN |
-| `p4-pifo-stfq` | Programmable scheduling: the P4 program computes the ranks of weighted fair queueing (STFQ), and a PIFO per port serves them |
-| `p4-pifo-las`, `p4-pifo-edf` | Ranks for short flows first (LAS) and for deadlines (EDF): a PIFO side by side with SP-PIFO and AIFO, which serve the same ranks on a switch without PIFOs |
-| `p4-pifo-hpfq` | Hierarchical fair queueing with a PIFO tree: classes keep their share when a flow of theirs stops, unlike flat fair queueing |
-| `p4-pifo-shaping` | Shaping in a PIFO tree: strict priority for a class with a rate limit (a token bucket per node, set as an attribute), which holds even when the port has nothing else to send |
-| `p4-pifo-minrate` | Minimum rates with one PIFO: a token bucket per flow in the ingress gives rank 0 within the flow's guaranteed rate, so each flow gets at least its rate and the rest of the port goes to the traffic above |
-| `p4-voq-fabric-throughput` | Throughput of the VOQ + fabric traffic manager |
+| Topic | Example | Description |
+|---|---|---|
+| First steps | `p4-hello` | The first example, and a test bed for own P4 programs without C++ |
+| | `p4-v1model-ipv4-forwarding` | Two hosts and a switch with IPv4 forwarding (v1model) |
+| | `p4-v1model-ipv4-forwarding-bridge` | The same over point-to-point or CSMA bridge ports |
+| | `p4-psa-ipv4-forwarding`, `p4-pna-ipv4-forwarding` | The same with PSA and PNA |
+| | `p4-basic-example` | Four hosts and four switches (p4lang tutorial `basic`) |
+| P4 programs | `p4-psa-meter`, `p4-psa-ecmp` | PSA externs: a policer with `Meter` and `Counter`, ECMP with `Hash` |
+| | `p4-basic-tunnel` | A tunnel with a custom header |
+| | `p4-firewall` | A stateful TCP firewall |
+| | `p4-ecn`, `p4-mri`, `p4-multicast` | The p4lang tutorials `ecn`, `mri` and `multicast`, with their solutions unchanged; they also check your own solution |
+| Control plane | `p4-basic-controller` | Flow entries changed by `P4Controller` during the simulation |
+| | `p4-l2-learning` | L2 learning: `P4Controller` fills the tables from the digests of the switch |
+| Queues and congestion | `p4-priority-queues` | Strict-priority queues, with the classification in the P4 program |
+| | `p4-latency` | What makes up the one-way delay through a P4 switch |
+| | `p4-codel`, `p4-red` | Active queue management in the egress, as programmable switches do it: CoDel, and RED with ECN |
+| | `p4-int` | In-band network telemetry (INT-MD over UDP): hop latency and queue of each switch, reported to a collector |
+| | `p4-voq-fabric-throughput` | Throughput of the VOQ + fabric traffic manager |
+| Scheduling | `p4-pifo-stfq` | Programmable scheduling: the P4 program computes the ranks of weighted fair queueing (STFQ), and a PIFO per port serves them |
+| | `p4-pifo-las`, `p4-pifo-edf` | Ranks for short flows first (LAS) and for deadlines (EDF): a PIFO side by side with SP-PIFO and AIFO, which serve the same ranks on a switch without PIFOs |
+| | `p4-pifo-hpfq` | Hierarchical fair queueing with a PIFO tree: classes keep their share when a flow of theirs stops, unlike flat fair queueing |
+| | `p4-pifo-shaping` | Shaping in a PIFO tree: strict priority for a class with a rate limit (a token bucket per node, set as an attribute), which holds even when the port has nothing else to send |
+| | `p4-pifo-minrate` | Minimum rates with one PIFO: a token bucket per flow in the ingress gives rank 0 within the flow's guaranteed rate, so each flow gets at least its rate and the rest of the port goes to the traffic above |
+| Networks and scale | `p4-spine-leaf-topo` | A spine-leaf network with ECMP load balancing |
+| | `p4-topo-fattree` | A generated k-ary fat tree with its flow tables |
+| | `p4-benchmark` | Packets per wall-clock second of one switch under saturating traffic, or of a k-ary fat tree ([doc/performance.md](doc/performance.md)) |
+| | `p4-multithread`, `p4-mpi` | A line of switches in several threads with Unison for ns-3, or in several MPI processes ([doc/parallel.md](doc/parallel.md)) |
 
 The [paper](https://dl.acm.org/doi/10.1145/3747204.3747210) evaluates P4sim with tunnelling (a custom header) and load balancing over several paths.
 
@@ -219,6 +217,18 @@ For a first look, the [P4sim website](https://mingyumaz.github.io/p4sim/) explai
 | [test/Readme.md](test/Readme.md) | The test suites and how to write a test |
 | [doc/TODO.md](doc/TODO.md) | Open design questions, feature gaps and known bugs |
 
+### Generating Doxygen Documentation
+
+In the ns-3 tree, with all of ns-3 configured:
+
+```bash
+sudo apt install doxygen graphviz dia
+./ns3 configure --enable-tests --enable-examples --enable-modules='' --filter-module-examples-and-tests=''
+./ns3 build
+./ns3 docs doxygen
+xdg-open doc/html/index.html
+```
+
 ---
 
 ## Known Limitations
@@ -241,17 +251,15 @@ For a first look, the [P4sim website](https://mingyumaz.github.io/p4sim/) explai
 
 ---
 
-## Generating Doxygen Documentation
+## Publications
 
-In the ns-3 tree, with all of ns-3 configured:
+- Mingyu Ma, Giang T. Nguyen. **"P4sim: Programming Protocol-independent Packet Processors in ns-3."** 2025. [[ACM DL]](https://dl.acm.org/doi/10.1145/3747204.3747210) [[arXiv]](https://arxiv.org/abs/2503.17554)
+- **Reproducibility artifact:** [p4sim-artifact-icns3](https://github.com/HapCommSys/p4sim-artifact-icns3) — accepted at the 2025 International Conference on ns-3 (ICNS3).
 
-```bash
-sudo apt install doxygen graphviz dia
-./ns3 configure --enable-tests --enable-examples --enable-modules='' --filter-module-examples-and-tests=''
-./ns3 build
-./ns3 docs doxygen
-xdg-open doc/html/index.html
-```
+Our implementation builds upon the P4-driven Network Simulator Module described in:
+
+- Bai, Jiasong, *et al.* **"NS4: Enabling programmable data plane simulation."** Proc. of the Symposium on SDN Research, pp. 1–7, 2018. [[ACM DL]](https://dl.acm.org/doi/abs/10.1145/3185467.3185470)
+- Fan, Chengze, *et al.* **"NS4: A P4-driven network simulator."** Proc. of the SIGCOMM Posters and Demos, pp. 105–107, 2017. [[ACM DL]](https://dl.acm.org/doi/10.1145/3123878.3132002)
 
 ---
 
