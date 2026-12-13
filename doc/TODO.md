@@ -61,6 +61,9 @@ line (bridge ports only, the old timing model) and gets no more changes.
   - Handle clock reads by BMv2's meters and the queues when an event changes
     a switch in another Unison system.
   - Let MPI partitioning take traffic into account as well as switch counts.
+  - Make MPI runs repeatable: events of different ranks in the same
+    nanosecond run in the order in which their messages arrive
+    ([parallel.md](parallel.md#same-results-as-the-default-simulator)).
 - **PSA and PNA.**
   - PNA has no Thrift service of its own (BMv2's `pna_nic` has one, for the
     time commands of `pna_nic_CLI`); its `FlowTablePath` holds `bm_CLI` commands.

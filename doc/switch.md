@@ -694,6 +694,11 @@ and run number (`RngSeedManager`, `--RngSeed`, `--RngRun`):
   colors depend on how fast the simulation runs, and the switch warns once per
   direct meter when it loads the program.
 
+This holds for ns-3's default simulator and for Unison. With MPI, events of
+different ranks in the same nanosecond can run in another order from one run
+to the next, so a congested network can give slightly different results
+([parallel.md](parallel.md#same-results-as-the-default-simulator)).
+
 ## Timing on the wire
 
 A frame takes (its bytes × 8 / `DataRate`) on the wire, then `Delay` to reach
