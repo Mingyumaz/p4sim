@@ -28,8 +28,9 @@ installed, `p4-mpi` is built too: 25 suites, 386 test cases (385 without
 `--enable-examples`). `run-tests.sh` skips it, and the example `p4-mpi`, in an
 ns-3 without `--enable-mpi`, also with `--no-skip`; the CI's job with ns-3.49
 and MPI requires both to pass. Its test that runs the example starts `mpiexec`
-with up to 3 ranks; OpenMPI starts more ranks than the machine has cores only
-with `OMPI_MCA_rmaps_base_oversubscribe=1`, and runs as root only with
+with up to 3 ranks, and the fat-tree comparison below up to 4; OpenMPI starts
+more ranks than the machine has cores only with
+`OMPI_MCA_rmaps_base_oversubscribe=1`, and runs as root only with
 `OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1`.
 
 | Suite | Checks |
@@ -69,10 +70,28 @@ with `OMPI_MCA_rmaps_base_oversubscribe=1`, and runs as root only with
 `run-tests.sh` run, with their arguments, and that must exit with 0. The examples
 check their results: they print `[PASS]` or `[FAIL]` and exit with 1 if a check
 fails (`examples/example-check.h`). `test.py --example` takes no arguments, so
-`run-tests.sh` runs an entry with arguments with `./ns3 run`. In an ns-3 of
-Unison or with MPI, it also runs `p4-benchmark` on a small fat tree in two
-threads (`--threads=2`) or in one MPI rank (`--mpi`).
-Both runs require all 400 packets to arrive (`--MinDelivery=1`).
+`run-tests.sh` runs an entry with arguments with `./ns3 run`.
+
+With Unison or MPI, `run-tests.sh` also compares runs of `p4-benchmark` on
+a fat tree with `--k=4 --ports=mixed --linkDelay=1us --load=0.1 --packets=50`.
+Every run must deliver all 400 packets (`--MinDelivery=1`). At this low load,
+the number of packets received, the number of frames sent by the switches
+and the sum of packet arrival times in nanoseconds must match exactly.
+
+- With Unison, the runs in 2 and 4 threads must match ns-3's default simulator
+  (`--threads=0`). For `p4-multithread`, the script also compares the packet
+  count and arrival sum in 4 threads with the default simulator, once with
+  point-to-point links between switches and once with `--ethernet`.
+- With MPI, the runs with `--mpi` in 2 and 4 ranks must match the run in 1 rank.
+
+Use `run-tests.sh --repeat-parallel=N` to repeat just these comparisons
+(`N` is a positive integer, default 1). Each round runs its own reference
+and every round must pass. The weekly CI run uses 20 rounds in its Unison
+and MPI jobs.
+
+The summary counts each invocation in each round as one example run.
+As for the suites, the totals include entries skipped because they were
+not built.
 
 ## Test data
 
