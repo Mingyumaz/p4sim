@@ -18,6 +18,7 @@
  *
  * --ports selects the links of the switches:
  *   eth     switched-Ethernet ports (SwitchedEthernetChannel), the default of P4sim 2.0
+ *   mixed   fat tree only: switched Ethernet to hosts, P4 point-to-point between switches
  *   bridge  bridge ports over CSMA links (P4Helper::Install(node, devices))
  *   ns3     single topology only: ns-3's BridgeNetDevice over CSMA, without P4 (baseline)
  *
@@ -27,6 +28,15 @@
  *   psa, pna  single topology only: p4src/benchmark/benchmark_psa and benchmark_pna,
  *             which have the tables and actions of simple_v1model, so the same flow
  *             table serves
+ *
+ * In parallel (off by default; doc/performance.md, section "Parallel runs"):
+ *   --threads=N  N threads with the simulator of Unison for ns-3 (P4MtpHelper); needs
+ *                an ns-3 of Unison configured with --enable-mtp. Unison runs at most
+ *                as many threads as the partition has systems (systems in RESULT)
+ *   --mpi        the fat tree with --ports=mixed in the ranks that mpiexec starts
+ *                (P4MpiHelper::Partition()); needs an ns-3 configured with --enable-mpi.
+ *                Rank 0 prints the packets and frames of all ranks, but only its own
+ *                CPU time and memory
  *
  * Each sender sends --packets UDP packets in Ethernet frames of --frameSize bytes (FCS
  * included) at --load times the Ethernet packet rate of the link (preamble and
@@ -53,10 +63,20 @@
 #include "ns3/network-module.h"
 #include "ns3/p4-helper.h"
 #include "ns3/p4-net-builder.h"
+#include "ns3/p4-p2p-helper.h"
 #include "ns3/p4-switch-net-device.h"
 #include "ns3/p4-topology-reader-helper.h"
 #include "ns3/switched-ethernet-channel.h"
 #include "ns3/switched-ethernet-helper.h"
+
+#ifdef NS3_MTP
+#include "ns3/p4-mtp-helper.h"
+#endif
+#ifdef NS3_MPI
+#include "ns3/mpi-interface.h"
+#include "ns3/p4-mpi-helper.h"
+#include <mpi.h>
+#endif
 
 #include <chrono>
 #include <cmath>
@@ -120,6 +140,26 @@ CountFrame(Ptr<const Packet>)
     g_switchFrames++;
 }
 
+// Each switch and each receiver has a single writer, even with Unison.
+void
+CountThreadFrame(uint64_t* frames, Ptr<const Packet>)
+{
+    if (Simulator::Now() >= Seconds(1))
+    {
+        ++*frames;
+    }
+}
+
+void
+Arrival(uint64_t* sum, Ptr<const Packet>, const Address&, const Address&)
+{
+    const Time now = Simulator::Now();
+    if (now >= Seconds(1))
+    {
+        *sum += now.GetNanoSeconds();
+    }
+}
+
 void
 TrafficStarts()
 {
@@ -155,9 +195,13 @@ main(int argc, char* argv[])
     // hosts' CSMA links lose packets even at half the packet rate
     std::string linkDelay = "10ns";
 
+    uint32_t threads = 0;
+    bool mpi = false;
+    uint32_t rank = 0;
+    uint32_t ranks = 0;
     CommandLine cmd(__FILE__);
     cmd.AddValue("topo", "single (one switch) or fattree", topo);
-    cmd.AddValue("ports", "eth (switched-Ethernet), bridge (CSMA) or ns3 (no P4)", ports);
+    cmd.AddValue("ports", "eth, mixed (fat tree), bridge or ns3", ports);
     cmd.AddValue("arch", "v1model, pipeline, psa or pna (psa and pna: single only)", arch);
     cmd.AddValue("hosts", "single: number of hosts, even", nHosts);
     cmd.AddValue("k", "fattree: pods, even", k);
@@ -166,10 +210,21 @@ main(int argc, char* argv[])
     cmd.AddValue("load", "Offered load per flow, share of the Ethernet packet rate", load);
     cmd.AddValue("linkRate", "Data rate of every link", linkRate);
     cmd.AddValue("linkDelay", "Propagation delay of every link", linkDelay);
+    cmd.AddValue("threads", "Unison worker threads (0 runs the default simulator)", threads);
+    cmd.AddValue("mpi", "Run the mixed fat tree with the MPI distributed simulator", mpi);
     cmd.Parse(argc, argv);
     NS_ABORT_MSG_IF(topo != "single" && topo != "fattree", "--topo must be single or fattree");
-    NS_ABORT_MSG_IF(ports != "eth" && ports != "bridge" && ports != "ns3",
-                    "--ports must be eth, bridge or ns3");
+    NS_ABORT_MSG_IF(ports != "eth" && ports != "bridge" && ports != "ns3" && ports != "mixed",
+                    "--ports must be eth, mixed, bridge or ns3");
+    NS_ABORT_MSG_IF(ports == "mixed" && topo != "fattree", "--ports=mixed needs --topo=fattree");
+    NS_ABORT_MSG_IF(mpi && threads, "--mpi and --threads are mutually exclusive");
+#ifndef NS3_MPI
+    NS_ABORT_MSG_IF(mpi, "--mpi requires ns-3 configured with --enable-mpi");
+#endif
+#ifndef NS3_MTP
+    NS_ABORT_MSG_IF(threads, "--threads requires Unison configured with --enable-mtp");
+#endif
+    NS_ABORT_MSG_IF(mpi && ports != "mixed", "--mpi needs --topo=fattree --ports=mixed");
     NS_ABORT_MSG_IF(topo == "fattree" && ports == "ns3", "--ports=ns3 needs --topo=single");
     // The core and, for one switch, its program (the fat tree has v1model programs)
     const std::map<std::string, std::pair<uint32_t, std::string>> archs = {
@@ -184,6 +239,23 @@ main(int argc, char* argv[])
     NS_ABORT_MSG_IF(topo == "fattree" && (k < 2 || k % 2), "--k must be even");
     NS_ABORT_MSG_IF(frameSize < 64 || frameSize > 1518, "--frameSize must be 64 to 1518");
     NS_ABORT_MSG_IF(load <= 0 || load > 1, "--load must be above 0 and at most 1");
+
+#ifdef NS3_MTP
+    if (threads)
+    {
+        P4MtpHelper::Enable(threads);
+    }
+#endif
+#ifdef NS3_MPI
+    if (mpi)
+    {
+        GlobalValue::Bind("SimulatorImplementationType",
+                          StringValue("ns3::DistributedSimulatorImpl"));
+        MpiInterface::Enable(&argc, &argv);
+        rank = MpiInterface::GetSystemId();
+        ranks = MpiInterface::GetSize();
+    }
+#endif
 
     // ARP requests leave at once, and the packets that wait for a reply are kept
     Config::SetDefault("ns3::ArpL3Protocol::RequestJitter",
@@ -208,6 +280,10 @@ main(int argc, char* argv[])
     Ipv4AddressHelper ipv4("10.0.0.0", "255.255.0.0");
     std::vector<Ipv4InterfaceContainer> ip;
     std::string dir = "p4-benchmark-files/";
+    if (mpi)
+    {
+        dir += "rank-" + std::to_string(rank) + "/";
+    }
     std::filesystem::create_directories(dir);
 
     if (topo == "single")
@@ -307,16 +383,29 @@ main(int argc, char* argv[])
                 uint32_t to = link->GetToIndex();
                 if (link->GetFromType() == 's' && link->GetToType() == 's')
                 {
-                    Ptr<SwitchedEthernetChannel> channel = CreateObject<SwitchedEthernetChannel>();
-                    channel->SetAttribute("DataRate", StringValue(linkRate));
-                    channel->SetAttribute("Delay", StringValue(linkDelay));
-                    channel->SetAttribute("Framing", StringValue("Ethernet"));
                     switchNodes[from].switchPortInfos.push_back(
                         "s" + std::to_string(to) + "_" + std::to_string(sw[to]->GetNPorts()));
                     switchNodes[to].switchPortInfos.push_back(
                         "s" + std::to_string(from) + "_" + std::to_string(sw[from]->GetNPorts()));
-                    sw[from]->Attach(channel);
-                    sw[to]->Attach(channel);
+                    if (ports == "mixed")
+                    {
+                        P4PointToPointHelper p2p;
+                        p2p.SetDeviceAttribute("DataRate", StringValue(linkRate));
+                        p2p.SetChannelAttribute("Delay", StringValue(linkDelay));
+                        auto devices = p2p.Install(switches.Get(from), switches.Get(to));
+                        sw[from]->AddBridgePort(devices.Get(0));
+                        sw[to]->AddBridgePort(devices.Get(1));
+                    }
+                    else
+                    {
+                        Ptr<SwitchedEthernetChannel> channel =
+                            CreateObject<SwitchedEthernetChannel>();
+                        channel->SetAttribute("DataRate", StringValue(linkRate));
+                        channel->SetAttribute("Delay", StringValue(linkDelay));
+                        channel->SetAttribute("Framing", StringValue("Ethernet"));
+                        sw[from]->Attach(channel);
+                        sw[to]->Attach(channel);
+                    }
                 }
                 else
                 {
@@ -329,6 +418,12 @@ main(int argc, char* argv[])
                 }
             }
         }
+#ifdef NS3_MPI
+        if (mpi)
+        {
+            P4MpiHelper::Partition();
+        }
+#endif
         std::vector<unsigned int> linkSwitchIndex;
         std::vector<unsigned int> linkSwitchPort;
         std::vector<std::string> hostIpv4;
@@ -362,10 +457,21 @@ main(int argc, char* argv[])
     const Time trafficStart = Seconds(1);
     const Time trafficTime = interval * packets;
     std::vector<Ptr<UdpServer>> servers;
+    std::vector<uint64_t> arrivals(flows.size());
     for (const Flow& flow : flows)
     {
-        servers.push_back(
-            DynamicCast<UdpServer>(UdpServerHelper(PORT).Install(hosts.Get(flow.to)).Get(0)));
+        if (!mpi || hosts.Get(flow.to)->GetSystemId() == rank)
+        {
+            servers.push_back(
+                DynamicCast<UdpServer>(UdpServerHelper(PORT).Install(hosts.Get(flow.to)).Get(0)));
+            servers.back()->TraceConnectWithoutContext(
+                "RxWithAddresses",
+                MakeBoundCallback(&Arrival, &arrivals[servers.size() - 1]));
+        }
+        if (mpi && hosts.Get(flow.from)->GetSystemId() != rank)
+        {
+            continue;
+        }
         Address to = ip[flow.to].GetAddress(0);
         UdpClientHelper arp(to, PORT);
         arp.SetAttribute("MaxPackets", UintegerValue(1));
@@ -377,7 +483,25 @@ main(int argc, char* argv[])
         client.SetAttribute("PacketSize", UintegerValue(payload));
         client.Install(hosts.Get(flow.from)).Start(trafficStart);
     }
-    if (ports == "ns3")
+    std::vector<uint64_t> frames;
+    if (threads && ports != "ns3")
+    {
+        frames.resize(switches.GetN());
+        for (uint32_t i = 0; i < switches.GetN(); ++i)
+        {
+            for (uint32_t j = 0; j < switches.Get(i)->GetNDevices(); ++j)
+            {
+                auto sw = DynamicCast<P4SwitchNetDevice>(switches.Get(i)->GetDevice(j));
+                if (sw)
+                {
+                    sw->TraceConnectWithoutContext(
+                        "MacTx",
+                        MakeBoundCallback(&CountThreadFrame, &frames[i]));
+                }
+            }
+        }
+    }
+    else if (ports == "ns3")
     {
         for (uint32_t i = 0; i < switches.Get(0)->GetNDevices(); i++)
         {
@@ -392,14 +516,29 @@ main(int argc, char* argv[])
     }
     Simulator::Schedule(trafficStart, &TrafficStarts);
     Simulator::Stop(trafficStart + trafficTime + MilliSeconds(10));
+    uint32_t systems = 0;
+#ifdef NS3_MTP
+    if (threads)
+    {
+        systems = P4MtpHelper::Partition(Time(0),
+                                         ports == "eth" ? P4MtpHelper::P2P_AND_ETHERNET_LINKS
+                                                        : P4MtpHelper::P2P_LINKS);
+    }
+#endif
     const double buildTime = Since(buildStart);
 
     Clock::time_point runStart = Clock::now();
     Simulator::Run();
+#ifdef NS3_MPI
+    if (mpi)
+    {
+        MPI_Barrier(MpiInterface::GetCommunicator());
+    }
+#endif
     const double runTime = Since(g_trafficStart);
     const double cpuTime = CpuSeconds() - g_cpuAtStart;
     const double initTime = std::chrono::duration<double>(g_trafficStart - runStart).count();
-    const uint64_t events = Simulator::GetEventCount() - g_eventsAtStart;
+    uint64_t events = Simulator::GetEventCount() - g_eventsAtStart;
     Clock::time_point destroyStart = Clock::now();
     Simulator::Destroy();
     const double destroyTime = Since(destroyStart);
@@ -407,8 +546,35 @@ main(int argc, char* argv[])
     uint64_t received = 0;
     for (const Ptr<UdpServer>& server : servers)
     {
-        received += server->GetReceived() - 1; // without the ARP packet
+        // without the ARP packet; a receiver that did not get even that one adds nothing
+        received += server->GetReceived() > 0 ? server->GetReceived() - 1 : 0;
     }
+    uint64_t arrivalNs = 0;
+    for (auto sum : arrivals)
+    {
+        arrivalNs += sum;
+    }
+    for (auto count : frames)
+    {
+        g_switchFrames += count;
+    }
+#ifdef NS3_MPI
+    if (mpi)
+    {
+        uint64_t local[] = {received, arrivalNs, g_switchFrames, events};
+        uint64_t total[4];
+        MPI_Reduce(local, total, 4, MPI_UINT64_T, MPI_SUM, 0, MpiInterface::GetCommunicator());
+        MpiInterface::Disable();
+        if (rank != 0)
+        {
+            return 0;
+        }
+        received = total[0];
+        arrivalNs = total[1];
+        g_switchFrames = total[2];
+        events = total[3];
+    }
+#endif
     const uint64_t sent = static_cast<uint64_t>(packets) * flows.size();
     const double simTime = trafficTime.GetSeconds();
     const double rss = g_rssAtStart;
@@ -419,6 +585,8 @@ main(int argc, char* argv[])
               << switches.GetN() << " switches, " << nHosts << " hosts, " << flows.size()
               << " flows of " << packets << " packets, " << frameSize << "-byte frames, "
               << linkRate << " links, load " << load << "\n"
+              << "  requested threads " << threads << ", systems " << systems << ", MPI ranks "
+              << ranks << ", arrival sum " << arrivalNs << " ns\n"
               << "  wall clock: build " << buildTime << " s, switch init " << initTime
               << " s, traffic " << runTime << " s (CPU " << cpuTime << " s), destroy "
               << destroyTime << " s\n"
@@ -440,7 +608,8 @@ main(int argc, char* argv[])
               << " cpu_s=" << cpuTime << " destroy_s=" << destroyTime
               << " rx_pps=" << received / runTime << " frames_pps=" << g_switchFrames / runTime
               << " sim_wall=" << simTime / runTime << " rss_mb=" << rss << " peak_mb=" << peak
-              << std::endl;
+              << " threads=" << threads << " ranks=" << ranks << " arrival_ns=" << arrivalNs
+              << " systems=" << systems << std::endl;
 
     return p4sim_example::CheckDelivery(sent * payload, received * payload, "the receivers");
 }

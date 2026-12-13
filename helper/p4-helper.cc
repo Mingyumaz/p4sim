@@ -19,6 +19,9 @@
 #include "ns3/simulator.h"
 #include "ns3/trace-helper.h"
 
+#include <mutex>
+#include <sstream>
+
 namespace ns3 {
 
 NS_LOG_COMPONENT_DEFINE("P4Helper");
@@ -26,23 +29,41 @@ NS_LOG_COMPONENT_DEFINE("P4Helper");
 namespace
 {
 
-/// Write a switch event (SwitchEvent) to an ASCII trace: "e <time in s> <ID> <message>"
+/**
+ * Write a line to an ASCII trace. Under Unison's multithreaded simulator,
+ * switches in different systems write in different threads, possibly to one
+ * stream: one lock for all the streams keeps their lines whole.
+ */
 void
-AsciiSwitchEventSink(Ptr<OutputStreamWrapper> stream, uint32_t id, const std::string& message)
+WriteAsciiLine(const Ptr<OutputStreamWrapper>& stream, const std::string& line)
 {
-    *stream->GetStream() << "e " << Simulator::Now().GetSeconds() << " " << id << " " << message
-                         << std::endl;
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock(mutex);
+    *stream->GetStream() << line << std::endl;
+}
+
+/// Write a switch event (SwitchEvent) to an ASCII trace: "e <time in s> <ID> <message>"
+/// (the stream by reference: copying a Ptr in another thread changes its count)
+void
+AsciiSwitchEventSink(const Ptr<OutputStreamWrapper>& stream,
+                     uint32_t id,
+                     const std::string& message)
+{
+    std::ostringstream line;
+    line << "e " << Simulator::Now().GetSeconds() << " " << id << " " << message;
+    WriteAsciiLine(stream, line.str());
 }
 
 /// The same with the trace's path: "e <time in s> <path> <ID> <message>"
 void
-AsciiSwitchEventSinkWithContext(Ptr<OutputStreamWrapper> stream,
+AsciiSwitchEventSinkWithContext(const Ptr<OutputStreamWrapper>& stream,
                                 std::string context,
                                 uint32_t id,
                                 const std::string& message)
 {
-    *stream->GetStream() << "e " << Simulator::Now().GetSeconds() << " " << context << " " << id
-                         << " " << message << std::endl;
+    std::ostringstream line;
+    line << "e " << Simulator::Now().GetSeconds() << " " << context << " " << id << " " << message;
+    WriteAsciiLine(stream, line.str());
 }
 
 } // namespace

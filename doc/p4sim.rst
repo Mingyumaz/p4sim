@@ -253,6 +253,8 @@ Scope and Limitations
   ports of its switches (``examples/p4-mpi.cc``); Unison's hybrid simulator is
   not supported yet.  A parallel simulation is an option that the program
   chooses; with |ns3|'s default simulator, none of this applies.
+  See ``doc/parallel.md`` for a walkthrough and ``doc/performance.md`` for
+  measurements.
 
 ``doc/TODO.md`` in the module lists the open items.
 
@@ -441,7 +443,11 @@ Output
 
 * **Pcap and ASCII traces** -- with the pcap and ASCII helpers of
   ``P4Helper``, ``SwitchedEthernetHelper``, ``CsmaHelper`` or
-  ``P4PointToPointHelper``.
+  ``P4PointToPointHelper``.  ``P4Helper`` writes the lines of its ASCII trace
+  (the switch events) under a lock, so that under Unison switches in several
+  threads can share one stream; the traces of the other helpers have no lock,
+  and, as Unison recommends, need a file per node (``EnableAscii()`` with a
+  prefix) under Unison.
 * **Trace sources** of ``P4SwitchNetDevice`` -- ``MacTx``, ``MacTxDrop``,
   ``MacRx``, ``MacRxDrop`` (full input buffer), ``Sniffer``,
   ``PromiscSniffer``, ``SwitchEvent`` and ``Digest`` (the records of

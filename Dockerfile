@@ -2,20 +2,26 @@
 # P4 compiler p4c 1.2.5.19 on Ubuntu 24.04, the versions P4sim is tested with.
 # NS3_VERSION selects the ns-3 release, ns-3.39 (default) to ns-3.49. NS3_REPO
 # and NS3_MTP build Unison for ns-3 with its multithreaded simulator instead.
+# NS3_MPI adds MPI (OpenMPI) for P4sim's runs in several processes.
 #
 #   docker build -t p4sim .
 #   docker build --build-arg NS3_VERSION=ns-3.49 -t p4sim:ns-3.49 .
 #   docker build --build-arg NS3_REPO=https://github.com/NASA-NJU/UNISON-for-ns-3.git \
 #       --build-arg NS3_VERSION=unison-3.39 --build-arg NS3_MTP=yes -t p4sim:unison .
+#   docker build --build-arg NS3_VERSION=ns-3.49 --build-arg NS3_MPI=yes -t p4sim:mpi .
 #   docker run --rm -it p4sim ./ns3 run p4-v1model-ipv4-forwarding
 
 ARG P4C_VERSION=1.2.5.19
+# "yes" installs OpenMPI and configures ns-3 with --enable-mpi and its module
+# mpi, which builds P4sim's P4MpiHelper, its tests and p4-mpi. Not together with
+# NS3_MTP=yes: Unison's simulator of threads and MPI together is not supported.
+ARG NS3_MPI=no
 
 # The official p4c image, also on Ubuntu 24.04; its back ends are linked
 # statically except for the C and C++ libraries
 FROM p4lang/p4c:${P4C_VERSION} AS p4c
 
-FROM ubuntu:24.04
+FROM ubuntu:24.04 AS mpi-no
 
 ARG THRIFT_VERSION=0.16.0
 ARG BMV2_VERSION=1.15.9
@@ -75,6 +81,23 @@ COPY --from=p4c /usr/local/bin/p4c /usr/local/bin/p4c-bm2-ss /usr/local/bin/p4c-
      /usr/local/bin/p4c-bm2-pna /usr/local/bin/
 COPY --from=p4c /usr/local/share/p4c /usr/local/share/p4c
 
+# Only the MPI image needs OpenMPI. The older Docker builder visits even
+# unused stages, so guard the installation there too.
+FROM mpi-no AS mpi-yes
+ARG NS3_MPI
+ARG NS3_MTP=no
+RUN if [ "$NS3_MPI" = yes ]; then \
+        if [ "$NS3_MTP" = yes ]; then echo "NS3_MPI=yes and NS3_MTP=yes are incompatible" >&2; exit 1; fi; \
+        apt-get update && apt-get install -y --no-install-recommends openmpi-bin libopenmpi-dev \
+            && rm -rf /var/lib/apt/lists/*; \
+    fi
+# The tests run as root and start up to three ranks even on smaller hosts.
+ENV OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 OMPI_MCA_rmaps_base_oversubscribe=1
+
+FROM mpi-${NS3_MPI}
+ARG JOBS=
+ARG NS3_MPI
+
 # ns-3 with P4sim from this repository, in two steps: first the ns-3 modules that
 # P4sim and its examples use, then P4sim. Only the second step depends on this
 # repository, so after a change to P4sim the first one comes from the build cache.
@@ -108,10 +131,11 @@ ARG NS3_MODULES="applications;bridge;csma;point-to-point;traffic-control;netanim
 
 RUN git clone --depth 1 -b ${NS3_VERSION} ${NS3_REPO} /ns3
 WORKDIR /ns3
-RUN if [ "$NS3_MTP" = yes ]; then mtp=--enable-mtp; modules="mtp;$NS3_MODULES"; \
-    else mtp=; modules="$NS3_MODULES"; fi \
+RUN if [ "$NS3_MTP" = yes ]; then parallel=--enable-mtp; modules="mtp;$NS3_MODULES"; \
+    elif [ "$NS3_MPI" = yes ]; then parallel=--enable-mpi; modules="mpi;$NS3_MODULES"; \
+    else parallel=; modules="$NS3_MODULES"; fi \
     && for i in 1 2; do \
-           ./ns3 configure $mtp --build-profile="$NS3_PROFILE" --enable-tests --enable-examples \
+           ./ns3 configure $parallel --build-profile="$NS3_PROFILE" --enable-tests --enable-examples \
                --enable-modules="$modules" \
                ${NS3_FILTER:+--filter-module-examples-and-tests="$NS3_FILTER"} || exit 1; \
        done \
@@ -128,10 +152,11 @@ RUN if [ "$NS3_MTP" = yes ]; then mtp=--enable-mtp; modules="mtp;$NS3_MODULES"; 
 COPY . /ns3/contrib/p4sim
 RUN bash contrib/p4sim/set_pkg_config_env.sh \
     && touch /tmp/p4sim-start \
-    && if [ "$NS3_MTP" = yes ]; then mtp=--enable-mtp; modules="mtp;$NS3_MODULES"; \
-       else mtp=; modules="$NS3_MODULES"; fi \
+    && if [ "$NS3_MTP" = yes ]; then parallel=--enable-mtp; modules="mtp;$NS3_MODULES"; \
+       elif [ "$NS3_MPI" = yes ]; then parallel=--enable-mpi; modules="mpi;$NS3_MODULES"; \
+       else parallel=; modules="$NS3_MODULES"; fi \
     && for i in 1 2; do \
-           ./ns3 configure $mtp --build-profile="$NS3_PROFILE" --enable-tests --enable-examples \
+           ./ns3 configure $parallel --build-profile="$NS3_PROFILE" --enable-tests --enable-examples \
                --enable-modules="p4sim;$modules" \
                ${NS3_FILTER:+--filter-module-examples-and-tests="$NS3_FILTER"} || exit 1; \
        done \

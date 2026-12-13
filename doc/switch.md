@@ -38,6 +38,9 @@ NetDeviceContainer hostDevs = eth.Install(sw, terminals);
 
 ### Parallel simulators
 
+For help choosing a simulator and running your first parallel network,
+see [Running simulations in parallel](parallel.md).
+
 A parallel simulation is an option for users who need the speed; P4sim needs no
 setting of its own for it and follows the simulator that the program chooses.
 With ns-3's default simulator, nothing in this section applies.
@@ -366,6 +369,12 @@ has class 0, as BMv2's clone sessions have no class; a class without a queue (8
 or more) gets class 0, as the PSA specification says for a class that is not
 supported, with a warning. It needs the default scheduler: the
 PIFO schedulers below order packets by rank and have no such queues.
+
+A recirculated PSA packet keeps the length it had when it entered the switch,
+as in BMv2's psa_switch, even if the egress deparser changed it; v1model sets
+the length of the deparsed packet, as simple_switch does. A scheduler that
+counts bytes (`P4QueueMetadata::bytes`, such as the `NodeRates` of the PIFO
+trees) sees that length.
 
 A new scheduler derives from `P4QueueScheduler`. The switch gives it every
 packet that leaves the ingress, with the metadata it needs (`Enqueue()`), and

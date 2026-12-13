@@ -24,7 +24,7 @@ P4sim is open-source software licensed under the Apache License 2.0; some files 
 * **ns-3 integration**: topology, traffic and timing come from ns-3 (ns-3.39 to ns-3.49), so P4sim combines with the other ns-3 modules.
 * **Timing**: links serialise every frame at their data rate, a congested port sends back to back at its line rate, and the pipeline can have a packet rate (`SwitchRate`) and a latency (`PipelineDelay`). Optional: a port queue after the egress (`TransferBufferSize`), and a traffic manager with virtual output queues that models the fabric of a switch.
 * **Control plane**: flow-table files at start-up; during the simulation, `P4Controller` changes tables, counters, meters, registers and mirroring sessions, learns from `digest()` records and swaps the P4 program.
-* **Scale**: built for large networks and high traffic rates.
+* **Scale**: built for large networks and high traffic rates, and optionally in parallel, in several threads with Unison for ns-3 or in several MPI processes ([doc/parallel.md](doc/parallel.md)). On eight cores, eight threads ran the traffic of a k=8 fat tree 6.8 times as fast as ns-3's default simulator ([doc/performance.md](doc/performance.md#parallel-runs)).
 
 ---
 
@@ -213,6 +213,7 @@ For a first look, the [P4sim website](https://mingyumaz.github.io/p4sim/) explai
 | [doc/latency-model.md](doc/latency-model.md) | Target profiles: per-packet latency of a Tofino-like switch, a zero-buffer cut-through switch, learning tables |
 | [doc/traffic-manager.md](doc/traffic-manager.md) | The VOQ + fabric traffic manager |
 | [doc/event-driven-tm-scheduler.md](doc/event-driven-tm-scheduler.md) | How the egress sends the next frame when a port is free |
+| [doc/parallel.md](doc/parallel.md) | When to use Unison or MPI, how to partition a network and how to check the results |
 | [doc/performance.md](doc/performance.md) | How long a simulation takes and how to estimate it on your machine; packets per second of a switch, fat trees, where the time goes, build options |
 | [doc/p4sim.rst](doc/p4sim.rst) | The model in the format of the ns-3 documentation |
 | [test/Readme.md](test/Readme.md) | The test suites and how to write a test |
@@ -234,6 +235,7 @@ For a first look, the [P4sim website](https://mingyumaz.github.io/p4sim/) explai
 - The pipeline core (`P4SwitchArch` 3) has no output queue: a congested port can lose frames, and the egress runs right after the ingress. An egress clone therefore leaves with its original, after one `PipelineDelay` (on v1model after two). Copies of one packet for the same switched-Ethernet port (a mirroring session to the original's port, two nodes of a multicast group on one port) meet there, and only the first leaves. A frame and its copies make at most 4096 passes at one point in time, so that a program that resubmits or clones without end cannot stop the simulation. The queue commands of `simple_switch_CLI` change nothing ([doc/switch.md](doc/switch.md)).
 - Each switch keeps 3 file descriptors open, 8 once its Thrift server runs. P4sim raises the soft limit of open files to the hard limit (usually 524288) when the first switch starts; with a hard limit of 1024, about 330 switches fit in one simulation (120 with the server), and the next one stops it with the numbers. [doc/performance.md](doc/performance.md) gives the speed and memory per switch.
 - The Thrift server of a switch runs in its own thread: use the runtime CLIs before and after the simulation, and `P4Controller` during it. It starts with `StartThriftServer` or with the first runtime CLI that runs on the switch (`FlowTableLoader` `Cli`, a flow table that needs the CLI, `P4SwitchCore::ExecuteCliCommands()`). The server stops with its switch: it closes its connections and its port.
+- Parallel simulation ([doc/parallel.md](doc/parallel.md#rules-and-limits)): Unison's hybrid simulator (`--enable-mtp` with `--enable-mpi`) is not supported yet. With Unison, an event that changes a switch of another system reads the switch's time, but BMv2's meters and queues read the clock of the event's own system. `P4MpiHelper::Partition()` balances the number of switches per rank, not the traffic.
 
 [doc/TODO.md](doc/TODO.md) has the details and the other open items.
 

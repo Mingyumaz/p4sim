@@ -7,10 +7,12 @@
 
 #include "ns3/test.h"
 #include "ns3/log.h"
+#include "ns3/node-list.h"
 #include "ns3/p4-topology-reader-helper.h"
 #include "ns3/p4sim-ns3-compat.h"
 #include "ns3/build-flowtable-helper.h"
 #include "ns3/fattree-topo-helper.h"
+#include "ns3/simulator.h"
 
 #include <fstream>
 #include <string>
@@ -18,6 +20,18 @@
 using namespace ns3;
 
  NS_LOG_COMPONENT_DEFINE ("P4TopoReaderTest");
+
+ /// Write the topology \p text to \p path and read it; \return the reader, null
+ /// if the helper failed
+ static Ptr<P4TopologyReader>
+ ReadTopologyText (const std::string &path, const std::string &text)
+ {
+   std::ofstream (path) << text;
+   P4TopologyReaderHelper helper;
+   helper.SetFileName (path);
+   helper.SetFileType ("P2P");
+   return helper.GetTopologyReader ();
+ }
 
 // Define a TestCase for the P4 topology reader
 class P4TopologyReaderTestCase : public TestCase
@@ -81,12 +95,7 @@ private:
   /// Read the topology \p text; \return the reader, null if the helper failed
   Ptr<P4TopologyReader> Read (const std::string &name, const std::string &text)
   {
-    const std::string path = CreateTempDirFilename (name);
-    std::ofstream (path) << text;
-    P4TopologyReaderHelper helper;
-    helper.SetFileName (path);
-    helper.SetFileType ("P2P");
-    return helper.GetTopologyReader ();
+    return ReadTopologyText (CreateTempDirFilename (name), text);
   }
 
   void DoRun () override
@@ -158,6 +167,53 @@ private:
 
 /**
  * \ingroup p4sim-tests
+ * A topology file that fails creates no node. The reader created the nodes of
+ * each link as it read it, so the nodes of the lines before a wrong one stayed
+ * in the NodeList, and a program that read a right file afterwards had more
+ * nodes than the file. A right file still creates its nodes in the order of
+ * its links.
+ */
+class P4TopologyReaderNodesTestCase : public TestCase
+{
+public:
+  P4TopologyReaderNodesTestCase () : TestCase ("A wrong topology file creates no node") {}
+
+private:
+  /// The nodes of the right file leave the NodeList with the simulator
+  void DoTeardown () override { Simulator::Destroy (); }
+
+  void DoRun () override
+  {
+    const std::string links = "1 2 2\n1 h 0 s 1Gbps 1ms\n2 h 0 s 1Gbps 1ms\n";
+    const uint32_t before = NodeList::GetNNodes ();
+    NS_TEST_EXPECT_MSG_EQ (ReadTopologyText (CreateTempDirFilename ("bad-link.txt"),
+                                             "1 2 2\n1 h 0 s 1Gbps 1ms\nbroken\n"),
+                           nullptr, "Bad second link");
+    NS_TEST_EXPECT_MSG_EQ (ReadTopologyText (CreateTempDirFilename ("bad-index.txt"),
+                                             "1 2 2\n1 h 0 s 1Gbps 1ms\n3 h 0 s 1Gbps 1ms\n"),
+                           nullptr, "Node 3 of 3 nodes");
+    NS_TEST_EXPECT_MSG_EQ (
+        ReadTopologyText (CreateTempDirFilename ("bad-function.txt"), links + "1 BASIC\n"), nullptr,
+        "Network function of switch 1 of 1 switch");
+    NS_TEST_EXPECT_MSG_EQ (NodeList::GetNNodes (), before, "Wrong files left nodes");
+
+    Ptr<P4TopologyReader> reader = ReadTopologyText (CreateTempDirFilename ("right.txt"), links);
+    NS_TEST_ASSERT_MSG_NE (reader, nullptr, "A right file");
+    NS_TEST_EXPECT_MSG_EQ (NodeList::GetNNodes (), before + 3, "Not 3 new nodes");
+    if (reader)
+      {
+        // The first link names node 1 (host 0), then node 0 (switch 0)
+        const NodeContainer hosts = reader->GetHostNodeContainer ();
+        const NodeContainer switches = reader->GetSwitchNodeContainer ();
+        NS_TEST_EXPECT_MSG_EQ (hosts.Get (0)->GetId (), before, "Host 0");
+        NS_TEST_EXPECT_MSG_EQ (switches.Get (0)->GetId (), before + 1, "Switch 0");
+        NS_TEST_EXPECT_MSG_EQ (hosts.Get (1)->GetId (), before + 2, "Host 1");
+      }
+  }
+};
+
+/**
+ * \ingroup p4sim-tests
  * A fat tree has an even number of pods, at least 2: FattreeTopoHelper and the
  * fat-tree flow tables of BuildFlowtableHelper stop with a message for 3 pods
  * (they wrote past the end of a vector), and build 4 pods.
@@ -195,6 +251,7 @@ public:
   {
     AddTestCase (new P4TopologyReaderTestCase, P4SIM_TEST_QUICK);
     AddTestCase (new P4TopologyReaderFilesTestCase, P4SIM_TEST_QUICK);
+    AddTestCase (new P4TopologyReaderNodesTestCase, P4SIM_TEST_QUICK);
     AddTestCase (new P4FattreePodsTestCase, P4SIM_TEST_QUICK);
   }
 };

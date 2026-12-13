@@ -30,6 +30,18 @@ docker run --rm p4sim:unison ./ns3 run "p4-multithread --threads=4"
 
 `NS3_MTP=yes` configures ns-3 with `--enable-mtp` and builds Unison's module `mtp`.
 
+For [MPI](installation.md#several-processes-mpi), build with `NS3_MPI=yes`:
+
+```bash
+docker build --build-arg NS3_VERSION=ns-3.49 --build-arg NS3_MPI=yes -t p4sim:mpi .
+docker run --rm p4sim:mpi ./ns3 run p4-mpi --command-template="mpiexec -n 3 %s"
+```
+
+This installs OpenMPI, configures ns-3 with `--enable-mpi` and builds its
+`mpi` module. The image lets OpenMPI run as root and start more ranks than
+there are CPU cores. MPI is off by default and cannot be combined with
+`NS3_MTP=yes`.
+
 - The image has the ns-3 modules that P4sim needs (and those that `netanim` needs),
   with tests and examples. BMv2 is built with optimisation, without PI.
 - BMv2 gets three P4sim patches:
@@ -119,7 +131,8 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/work -w /work p4sim \
 - The GitHub workflow `.github/workflows/docker.yml` builds the image with
   `NS3_FILTER=p4sim` and runs `test/run-tests.sh` for every pull request that
   changes more than documentation (Markdown files, `doc/`, the licenses): with
-  ns-3.39, ns-3.49, and Unison 3.39 with `NS3_MTP=yes`, where every suite and
-  example must be built (`run-tests.sh --no-skip`). Pushes to `main` and a weekly
-  run keep the layers in the GitHub Actions cache, so a pull request usually
-  compiles only P4sim.
+  ns-3.39, ns-3.49 with and without MPI, and Unison 3.39 with `NS3_MTP=yes`.
+  The MPI job requires both the `p4-mpi` suite and example to pass. Unison
+  requires every non-MPI suite and example (`run-tests.sh --no-skip`).
+  Pushes to `main` and a weekly run keep the layers in the GitHub Actions cache,
+  so a pull request usually compiles only P4sim.

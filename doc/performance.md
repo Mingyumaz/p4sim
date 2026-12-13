@@ -9,6 +9,9 @@ runtime CLI (`FlowTableLoader` `Cli`) in the same build.
 
 ## Summary
 
+- **[Parallel runs](#parallel-runs)** on the k=8 mixed fat tree with 1 µs
+  links sped up the traffic phase by **6.80× with 8 Unison threads** and
+  **4.30× with 4 MPI ranks** over each build's default simulator.
 - **One switch** forwards about **45,000 packets per wall-clock second** in the
   default build with BMv2 as released, both hosts included: 100,000 CPU cycles per
   packet, the same for 64-byte and 1518-byte frames. With an ns-3
@@ -120,9 +123,11 @@ per packet are exact, and the cycles per packet do not depend on the clock.
   away for most pairs.
 
 `--ports` selects the links: `eth` (switched-Ethernet ports, the default of
-P4sim 2.0), `bridge` (bridge ports over CSMA) or, for one switch, `ns3` (ns-3's
-`BridgeNetDevice`, no P4: the baseline). Each sender sends `--packets` packets in
-frames of `--frameSize` bytes (FCS included) at `--load` times the Ethernet
+P4sim 2.0), `bridge` (bridge ports over CSMA), for a fat tree `mixed`
+(switched Ethernet to the hosts, P4 point-to-point links between the
+switches) or, for one switch, `ns3` (ns-3's `BridgeNetDevice`, no P4: the
+baseline). Each sender sends `--packets` packets in frames of `--frameSize`
+bytes (FCS included) at `--load` times the Ethernet
 packet rate of its 10 Gbps link (preamble and gap included; 1.0 saturates the
 link: 14.88 million 64-byte frames per second). One packet per flow before the
 traffic resolves ARP. `--arch` selects the core: `v1model` (the default),
@@ -138,8 +143,10 @@ architectures. The program measures three phases:
 
 It prints them with the packets per second, the ratio of simulated to wall-clock
 time and the memory, and a line `RESULT key=value ...` for scripts.
-[`utils/benchmark.py`](../utils/benchmark.py) runs the configurations of this page
-and prints the tables:
+[`utils/benchmark.py`](../utils/benchmark.py) runs the single-switch tests
+(`switch`, `cores`, `hosts`) and the `eth` and `bridge` fat trees (`fattree`).
+For the parallel measurements, follow the
+[commands under Parallel runs](#reproduce-the-runs).
 
 ```bash
 python3 contrib/p4sim/utils/benchmark.py            # one switch, fat trees k=4 and 8 (about 15 min)
@@ -234,6 +241,119 @@ and 2.84 s, k=8: 29.7 s and 25.8 s, k=16: 36.0 s and 33.9 s).
   it may open, ..."), where BMv2 would end it with a message about a nanomsg
   address only. With `ulimit -Sn 1024`, k=20 (500 switches, 2000 hosts) started
   in 3.3 s; before, BMv2 ended it at about the 340th switch.
+
+## Parallel runs
+
+In December 2026 we ran the fat tree on one Ryzen 7 PRO 7840U laptop
+(8 cores, 16 hardware threads, WSL2, about 14 GiB available) in Docker,
+with BMv2 1.15.9 and the `default` profile, in two builds:
+[Unison for ns-3](installation.md#several-threads-unison-for-ns-3) 3.39
+with `--enable-mtp`, and [ns-3.39 with MPI](installation.md#several-processes-mpi)
+(`--enable-mpi`). Both modes are opt-in. The mixed fat tree uses switched
+Ethernet to hosts and P4 point-to-point links between switches. Only the
+latter can cross MPI ranks. With `--ports=eth`, Unison can split
+switched-Ethernet links too.
+
+### Reproduce the runs
+
+From the ns-3 root, run the block for your build. Repeat with `k=4` for
+the smaller tree. Each of the 8 (k=4) or 64 (k=8) senders sends 10,000
+64-byte frames at 10% load on 10 Gbps links, after one warm-up packet.
+
+```bash
+k=8
+args="--topo=fattree --k=$k --frameSize=64 --packets=10000 --load=0.1 --linkRate=10Gbps"
+mixed="$args --ports=mixed --linkDelay=1us"
+
+# Unison
+for n in 0 1 2 4 8 16; do
+    ./ns3 run "p4-benchmark $mixed --threads=$n"
+done
+if [ "$k" = 8 ]; then
+    for n in 0 2 8; do
+        ./ns3 run "p4-benchmark $args --ports=mixed --linkDelay=10ns --threads=$n"
+    done
+    for n in 0 8; do
+        ./ns3 run "p4-benchmark $args --ports=eth --linkDelay=1us --threads=$n"
+    done
+fi
+
+# MPI (Open MPI 4.1.6 on this machine)
+./ns3 run "p4-benchmark $mixed"
+for n in 1 2 4; do
+    ./ns3 run p4-benchmark --command-template="mpiexec --oversubscribe -n $n %s $mixed --mpi"
+done
+```
+
+### Traffic time
+
+Each row gives three runs in seconds. We varied the order across passes
+(forward, reverse, then rotated). Zero selects the default simulator in
+that build. Speed-up divides its median by the row's median at the same
+k, ports and delay. The two builds have separate baselines.
+
+In the `RESULT` line, `threads` is the requested number of Unison threads
+and `systems` is the number of systems returned by `P4MtpHelper::Partition()`.
+Unison uses the smaller of the two counts. Both fields are zero for the
+default simulator and MPI.
+
+Use `run_s` in the `RESULT` line. Timing starts at simulated time 1 s
+and ends after the run, including the final synchronization of MPI ranks.
+It excludes network setup, switch initialization, warm-up and teardown.
+Rank 0 reports the packet and frame totals across ranks, but CPU time and
+memory cover rank 0 alone. All 75 runs delivered every measured packet.
+For each topology and delay, `received`, `frames` and the sum of arrival
+times in nanoseconds (`arrival_ns`) agreed across runs and simulators.
+
+| Build | k | Ports | Delay | Threads or ranks | Median s | Min–max s | Speed-up |
+|---|--:|---|---:|---:|---:|---:|---:|
+| Unison | 4 | mixed | 1us | 0 | 3.191 | 3.088–3.462 | 1.00× |
+| Unison | 4 | mixed | 1us | 1 | 3.350 | 3.200–3.549 | 0.95× |
+| Unison | 4 | mixed | 1us | 2 | 1.862 | 1.750–1.894 | 1.71× |
+| Unison | 4 | mixed | 1us | 4 | 1.065 | 1.022–1.076 | 3.00× |
+| Unison | 4 | mixed | 1us | 8 | 0.810 | 0.798–0.837 | 3.94× |
+| Unison | 4 | mixed | 1us | 16 | 1.036 | 0.996–1.667 | 3.08× |
+| MPI | 4 | mixed | 1us | 0 | 3.123 | 3.088–3.168 | 1.00× |
+| MPI | 4 | mixed | 1us | 1 | 3.169 | 3.089–3.365 | 0.99× |
+| MPI | 4 | mixed | 1us | 2 | 1.910 | 1.908–1.967 | 1.63× |
+| MPI | 4 | mixed | 1us | 4 | 1.362 | 1.308–1.385 | 2.29× |
+| Unison | 8 | mixed | 1us | 0 | 40.735 | 38.910–54.583 | 1.00× |
+| Unison | 8 | mixed | 1us | 1 | 38.796 | 37.439–48.149 | 1.05× |
+| Unison | 8 | mixed | 1us | 2 | 19.066 | 17.498–19.936 | 2.14× |
+| Unison | 8 | mixed | 1us | 4 | 9.109 | 8.802–11.292 | 4.47× |
+| Unison | 8 | mixed | 1us | 8 | 5.991 | 5.860–7.495 | 6.80× |
+| Unison | 8 | mixed | 1us | 16 | 6.749 | 6.228–7.686 | 6.04× |
+| MPI | 8 | mixed | 1us | 0 | 54.994 | 42.322–57.206 | 1.00× |
+| MPI | 8 | mixed | 1us | 1 | 51.033 | 38.919–52.841 | 1.08× |
+| MPI | 8 | mixed | 1us | 2 | 25.191 | 22.885–27.805 | 2.18× |
+| MPI | 8 | mixed | 1us | 4 | 12.796 | 12.152–13.924 | 4.30× |
+| Unison | 8 | mixed | 10ns | 0 | 40.730 | 40.499–47.177 | 1.00× |
+| Unison | 8 | mixed | 10ns | 2 | 22.835 | 22.312–25.733 | 1.78× |
+| Unison | 8 | mixed | 10ns | 8 | 9.940 | 9.614–10.893 | 4.10× |
+| Unison | 8 | eth | 1us | 0 | 30.253 | 28.329–48.464 | 1.00× |
+| Unison | 8 | eth | 1us | 8 | 4.281 | 4.278–4.351 | 7.07× |
+
+### Choosing a configuration
+
+- **Start with one thread per physical core for a large tree.** Eight
+  threads gave the lowest mixed median at both sizes. At k=8 there are
+  80 switches, or ten per thread on average. At k=4 there are only 20.
+  Going to 16 threads slowed both trees, especially the smaller one.
+- **Check the delay across partitions.** It bounds how far a process
+  can advance before synchronizing (lookahead). Reducing all link delays
+  from 1 µs to 10 ns cut the k=8 mixed speed-up at eight threads from
+  6.80× to 4.10×. Use the delays your network requires.
+- **Check the traffic split.** MPI groups switches with their hosts and
+  balances switch counts. A busy subset can leave other ranks waiting.
+  These ranks shared one machine. The 4.30× median ratio at four ranks
+  comes with a 42–57 s baseline range and does not establish scaling
+  beyond four cores or across machines.
+- **Measure your own baseline.** One Unison thread took about 5% longer
+  at k=4 and about 5% less time at k=8 than the default simulator in the
+  same build. The ranges overlap. Both runs include any overhead of
+  compiling with MTP, so this comparison cannot isolate that cost.
+  For short jobs include setup time too. Unison initializes switches
+  during partitioning, moving work from `init_s` to `build_s`.
 
 ## Where the time goes
 

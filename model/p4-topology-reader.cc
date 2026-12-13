@@ -240,6 +240,10 @@ P4TopologyReader::Read()
     nodeNum = switchNum + hostNum;
     nodes.resize(nodeNum, nullptr);
 
+    // Read the whole file before creating a node: a node stays in the
+    // NodeList even if a later line fails the file
+    std::vector<LinkInfo> links;
+
     // Read link information
     size_t lineNumber = 1;
     for (int i = 0; i < linkNum;)
@@ -277,17 +281,6 @@ P4TopologyReader::Read()
             return false;
         }
 
-        // Create nodes if they do not exist
-        CreateNodeIfNeeded(nodes, fromIndex, createdNodeNum);
-        CreateNodeIfNeeded(nodes, toIndex, createdNodeNum);
-
-        // Add port count
-        uint32_t fromPort = m_portCounter[fromIndex]++;
-        uint32_t toPort = m_portCounter[toIndex]++;
-
-        // Add the link
-        AddLinkBetweenNodes(nodes, fromIndex, fromType, toIndex, toType, dataRate, delay);
-
         // Save the link information
         LinkInfo link_info;
         link_info.fromIndex = fromIndex;
@@ -296,9 +289,7 @@ P4TopologyReader::Read()
         link_info.toType = toType;
         link_info.dataRate = dataRate;
         link_info.delay = delay;
-        link_info.fromPort = fromPort;
-        link_info.toPort = toPort;
-        m_links.push_back(link_info);
+        links.push_back(link_info);
         ++i;
     }
 
@@ -308,6 +299,24 @@ P4TopologyReader::Read()
         NS_LOG_ERROR("Failed to read switch network functions.");
         PrintHelp();
         return false;
+    }
+
+    // The file is right: create the nodes of the links in their order, and
+    // number the ports of each node
+    for (LinkInfo& link_info : links)
+    {
+        CreateNodeIfNeeded(nodes, link_info.fromIndex, createdNodeNum);
+        CreateNodeIfNeeded(nodes, link_info.toIndex, createdNodeNum);
+        link_info.fromPort = m_portCounter[link_info.fromIndex]++;
+        link_info.toPort = m_portCounter[link_info.toIndex]++;
+        AddLinkBetweenNodes(nodes,
+                            link_info.fromIndex,
+                            link_info.fromType,
+                            link_info.toIndex,
+                            link_info.toType,
+                            link_info.dataRate,
+                            link_info.delay);
+        m_links.push_back(link_info);
     }
 
     // A node that no link names has no node yet: create it now, after the

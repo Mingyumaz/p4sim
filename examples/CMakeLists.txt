@@ -95,10 +95,14 @@ build_lib_example(
 )
 
 # Benchmark: packets per wall-clock second, scale (doc/performance.md)
+set(benchmark_libs ${P4SIM_CSMA_LIBS} ${p4sim_mtp_libraries})
+if(ENABLE_MPI)
+  list(APPEND benchmark_libs ${libmpi} ${MPI_CXX_LIBRARIES})
+endif()
 build_lib_example(
   NAME p4-benchmark
   SOURCE_FILES p4-benchmark.cc
-  LIBRARIES_TO_LINK ${P4SIM_CSMA_LIBS}
+  LIBRARIES_TO_LINK ${benchmark_libs}
 )
 
 # 4 switches in a line, 8 hosts — the network in several threads (P4MtpHelper);
