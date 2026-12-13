@@ -151,10 +151,14 @@ binding and how to assign ranks by hand.
   because the server thread has no simulation clock.
 - `P4Controller` callbacks from different systems can run concurrently,
   so protect shared state.
-- When an event in system A changes a switch in system B through the
-  runtime API, P4sim treats it like a runtime call and `SimulationNow()`
-  returns B's last sample for that switch.
-- During that event, BMv2's meters and queues read system A's clock.
+- Under Unison, when an event in system A changes a switch in system B
+  through the runtime API, `SimulationNow()` returns the switch's last
+  clock sample in B. Its queues and newly loaded direct meters use
+  that time too (meters require the
+  [clock patch](../patches/bmv2-meter-clock.patch)).
+  A `set_node_rate` command updates the PIFO bucket but leaves B's
+  dequeue events in place. A higher rate may take effect on the wire
+  only at the next scheduled dequeue.
 - Avoid changing another system's switch through its ns-3 API, such as
   `P4PifoTreeScheduler::SetRate()`, since the runtime safeguards do not
   cover these calls.

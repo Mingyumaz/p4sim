@@ -116,6 +116,15 @@ changes a switch of another system through the runtime API, such as a
 `P4Controller` callback, runs in the thread of its own system: it acts as a
 runtime call too (`P4SwitchCore::IsOutsideOwnEvents()`).
 
+During such a call, the queues use the switch's last clock sample. With
+[the meter clock patch](../patches/bmv2-meter-clock.patch), BMv2 also uses
+that sample when it creates a direct meter for a new program. Setting a
+meter's rates leaves its time origin unchanged. Setting a priority queue's
+rate or depth needs no clock read. The in-process command `set_node_rate`
+uses the sample to compute how many bits a PIFO bucket still lacks. Only
+the switch's own system can reschedule a dequeue, so a packet that the new
+rate would release earlier may wait for the original dequeue event.
+
 ns-3's MPI simulators run the systems in several processes (ranks), on one
 machine or several. In an ns-3 configured with `--enable-mpi`
 ([installation.md](installation.md#several-processes-mpi)), a P4 point-to-point
