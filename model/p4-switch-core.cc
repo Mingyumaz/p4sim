@@ -436,6 +436,9 @@ class LoadingSwitchScope
 constexpr int SWITCH_FILE_DESCRIPTORS = 3;
 constexpr int THRIFT_FILE_DESCRIPTORS = 5;
 
+/// Serialize server startup across switches while counting process file descriptors.
+std::mutex g_thriftStartMutex;
+
 /**
  * Check that \p needed more file descriptors fit under the limit of open files
  * of the process. BMv2 ends the process when it cannot open one, with a message
@@ -616,6 +619,7 @@ P4SwitchCore::load_new_config(const std::string& newConfig)
 {
     // BMv2 creates the primitives and externs of the program now (see
     // LoadingRandomEngine())
+    auto configLock = LockForSystems(m_configMutex);
     LoadingSwitchScope loading(this);
     bm::RuntimeInterface::ErrorCode rc = bm::SwitchWContexts::load_new_config(newConfig);
     if (rc == bm::RuntimeInterface::SUCCESS)
@@ -631,12 +635,16 @@ P4SwitchCore::load_new_config(const std::string& newConfig)
 bm::RuntimeInterface::ErrorCode
 P4SwitchCore::swap_configs()
 {
-    if (!m_newConfigLoaded)
     {
-        // Swapping is disabled, or no program is loaded: BMv2 returns the error
-        return bm::SwitchWContexts::swap_configs();
+        // TrySwap must not consume this program between the check and the request.
+        auto lock = LockForSystems(m_configMutex);
+        if (!m_newConfigLoaded)
+        {
+            // Swapping is disabled, or no program is loaded: BMv2 returns the error
+            return bm::SwitchWContexts::swap_configs();
+        }
+        m_swapPending = true;
     }
-    m_swapPending = true;
     // A runtime call runs outside the simulation, and with a clock per thread
     // an event of another system in another thread: then the simulation swaps
     // at the next packet event of this switch. Any other caller is an event of
@@ -947,6 +955,7 @@ P4SwitchCore::HoldsPackets()
 void
 P4SwitchCore::TrySwap()
 {
+    auto lock = LockForSystems(m_configMutex);
     if (!m_swapPending || HoldsPackets())
     {
         return; // CheckPendingSwap() tries again when a packet leaves
@@ -976,6 +985,11 @@ P4SwitchCore::TrySwap()
     CheckDirectMeters();
     CheckDropPort();
     ProgramSwapped();
+    // A held frame can call the controller and request the next program.
+    if (lock.owns_lock())
+    {
+        lock.unlock();
+    }
     NS_LOG_INFO("Switch " << m_p4SwitchId << " swapped its P4 program; " << m_heldFrames.size()
                           << " held frames enter the pipeline");
     std::deque<HeldFrame> held;
@@ -1884,6 +1898,8 @@ P4SwitchCore::StartThriftServer()
 {
     // The server is started once per switch: later calls use it. A second
     // server could not bind the port. A stopped switch does not serve again.
+    // Two systems can run the first CLI command on the same switch.
+    auto lock = LockForSystems(g_thriftStartMutex);
     if (m_thriftServerStarted || m_thriftStopped)
     {
         return;
@@ -1891,11 +1907,10 @@ P4SwitchCore::StartThriftServer()
     NS_ABORT_MSG_IF(m_thriftPort == 0,
                     "Switch ID " << m_p4SwitchId
                                  << ": StartThriftServer() before InitializeSwitchFromP4Json()");
-    // One switch at a time: a parallel simulator may start the servers of
-    // switches in several threads, and each counts the free file descriptors of
-    // the process
-    static std::mutex startMutex;
-    std::lock_guard<std::mutex> lock(startMutex);
+    if (!lock.owns_lock())
+    {
+        lock = std::unique_lock<std::mutex>(g_thriftStartMutex);
+    }
     std::string files = CheckFileDescriptors(THRIFT_FILE_DESCRIPTORS);
     NS_ABORT_MSG_IF(!files.empty(), "Switch ID " << m_p4SwitchId << ": " << files);
     m_thriftServerStarted = true;
@@ -1908,6 +1923,7 @@ P4SwitchCore::StartThriftServer()
 bool
 P4SwitchCore::IsThriftServerStarted() const
 {
+    auto lock = LockForSystems(g_thriftStartMutex);
     return m_thriftServerStarted;
 }
 
@@ -1933,7 +1949,13 @@ P4SwitchCore::LoadFlowTableToSwitch(const std::string& flowTablePath)
     {
         // Once per command: a large network may have many such files
         static std::set<std::string> warned;
-        if (warned.insert(command).second)
+        static std::mutex warnedMutex;
+        bool first;
+        {
+            auto lock = LockForSystems(warnedMutex);
+            first = warned.insert(command).second;
+        }
+        if (first)
         {
             std::cerr << "P4sim warning: " << flowTablePath << " " << reason << "; "
                       << P4FlowTableLoader::CliName(target.cli)

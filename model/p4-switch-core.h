@@ -1118,6 +1118,13 @@ class P4SwitchCore : public bm::Switch
     /// Calls WarnOnce() from several threads
     friend class ::P4WarnOnceThreadsTestCase;
 
+    /// Serialize runtime calls with other systems only on a simulator with per-thread clocks.
+    std::unique_lock<std::mutex> LockForSystems(std::mutex& mutex) const
+    {
+        return HasThreadClocks() ? std::unique_lock<std::mutex>(mutex)
+                                 : std::unique_lock<std::mutex>();
+    }
+
     /// Look up the scheduler's input and output fields in the loaded program;
     /// end the simulation if one is missing
     void ResolveSchedulerFields();
@@ -1286,6 +1293,7 @@ class P4SwitchCore : public bm::Switch
         Address destination; //!< its destination address
     };
 
+    std::mutex m_configMutex; ///< Guards transitions between load, swap request and swap
     std::atomic<bool> m_newConfigLoaded{false}; //!< load_new_config() succeeded, no swap since
     std::atomic<bool> m_swapPending{false};     //!< swap_configs() waits for the switch to empty
     std::deque<HeldFrame> m_heldFrames;         //!< frames that arrived while a swap waited
