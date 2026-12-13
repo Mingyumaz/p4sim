@@ -84,14 +84,17 @@ SimulatorHasThreadClocks()
     return name == "ns3::MultithreadedSimulatorImpl" || name == "ns3::HybridSimulatorImpl";
 }
 
-/// The current simulation time on the clock of BMv2's meters. A program that a
-/// runtime call loads creates its meters outside the simulation: they read the
-/// time of that switch.
+/// The switch loading a program in this thread (see LoadingSwitchScope)
+thread_local ns3::P4SwitchCore* g_loadingSwitch = nullptr;
+
+/// BMv2 creates meters while loading the program. The caller may be an event
+/// of another system, whose clock is not the switch's, or a Thrift thread.
+/// A packet executes its meters in the switch's own event.
 bm::Meter::clock::time_point
 MeterClockNow()
 {
-    ns3::P4SwitchCore* runtimeCallSwitch = ns3::P4SwitchCore::GetRuntimeCallSwitch();
-    ns3::Time now = runtimeCallSwitch ? runtimeCallSwitch->SimulationNow() : ns3::Simulator::Now();
+    auto* core = g_loadingSwitch ? g_loadingSwitch : ns3::P4SwitchCore::GetRuntimeCallSwitch();
+    ns3::Time now = core ? core->SimulationNow() : ns3::Simulator::Now();
     return bm::Meter::clock::time_point(std::chrono::duration_cast<bm::Meter::clock::duration>(
         std::chrono::nanoseconds(now.GetNanoSeconds())));
 }
@@ -405,9 +408,6 @@ static constexpr uint16_t MAX_MIRROR_SESSION_ID = (1u << 15) - 1;
 
 namespace
 {
-
-/// The switch that loads a P4 program in this thread (see LoadingRandomEngine())
-thread_local P4SwitchCore* g_loadingSwitch = nullptr;
 
 /// Marks \p sw as the switch that loads a program in this thread, while it exists
 class LoadingSwitchScope

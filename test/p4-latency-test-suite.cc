@@ -2035,6 +2035,82 @@ class P4OtherSystemCallTestCase : public TestCase
 
 /**
  * \ingroup p4sim-tests
+ * A direct meter counts whole tokens since BMv2 created it, even when its
+ * rates are set later. System 1 loads the program at 1800 us, after the
+ * switch sampled its clock at 1300 us. At one token per ms the frames at
+ * 3200 and 3400 us straddle a refill at 3300 us only on the switch's clock.
+ * The program puts the colour in the last byte of the source address.
+ */
+class P4OtherSystemMeterTestCase : public TestCase
+{
+  public:
+    /// \param threadClocks whether each thread has its own clock
+    explicit P4OtherSystemMeterTestCase(bool threadClocks)
+        : TestCase(std::string("Direct meter loaded by another system uses ") +
+                   (threadClocks ? "the switch's last sample" : "the simulation clock")),
+          m_threadClocks(threadClocks)
+    {
+    }
+
+  private:
+    bool m_threadClocks; ///< whether each thread has its own clock
+
+    void DoRun() override
+    {
+        Simulator::Destroy();
+        Setup setup;
+        setup.json = "primitives/primitives_v1model.json";
+        setup.enableSwap = true;
+        Network net = Build(setup);
+        P4SwitchCore* core = net.sw->GetCore();
+        core->m_threadClocks = m_threadClocks;
+        Ptr<Node> other = CreateObject<Node>(1);
+        std::vector<Received> frames;
+        RecordAll(net, &frames);
+
+        int status = -1;
+        Simulator::ScheduleWithContext(net.sw->GetNode()->GetId(), MicroSeconds(1300), [core]() {
+            core->SimulationNow();
+        });
+        Simulator::ScheduleWithContext(other->GetId(), MicroSeconds(1800), [&]() {
+            P4RuntimeApi api(*core);
+            status = api.LoadNewConfig(core->get_config());
+            status |= api.SwapConfigs();
+        });
+        Simulator::ScheduleWithContext(other->GetId(), MicroSeconds(2100), [&]() {
+            P4RuntimeApi api(*core);
+            const std::vector<bm::Meter::rate_config_t> rates = {
+                bm::Meter::rate_config_t::make(0.001, 1),
+                bm::Meter::rate_config_t::make(0.002, 2)};
+            status |= api.SetMeterArrayRates("MyIngress.mtr", rates);
+            status |= api.MeterSetRates("MyIngress.mtr", 0, rates);
+            status |= api.SetMeterRates("MyIngress.metered", 0, rates);
+        });
+        for (int us : {3200, 3400})
+        {
+            Simulator::Schedule(MicroSeconds(us), &SendTyped, net.hosts[0], HostMac(1), 60, 0x9006);
+        }
+        Simulator::Stop(MilliSeconds(4));
+        Simulator::Run();
+
+        NS_TEST_ASSERT_MSG_EQ(status, 0, "Loading the program or setting meter rates failed");
+        NS_TEST_ASSERT_MSG_EQ(frames.size(), 2, "Expected two metered frames");
+        const Mac48Address green("00:00:00:00:00:00");
+        const Mac48Address yellow("00:00:00:00:00:01");
+        NS_TEST_EXPECT_MSG_EQ(frames[0].src, green, "The first frame should be green");
+        NS_TEST_EXPECT_MSG_EQ(frames[1].src,
+                              (m_threadClocks ? green : yellow),
+                              "The meter counted tokens from the wrong time");
+    }
+
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
  * A runtime call that sets the rate or the depth of an egress queue that holds
  * no packet yet creates the queue. It must not read the simulator's clock: the
  * call runs in a thread of the Thrift server, for which a simulator with a clock
@@ -2658,6 +2734,11 @@ static class P4LatencyTestSuite : public TestSuite
         AddTestCase(new P4RuntimeCallTestCase(false), P4SIM_TEST_QUICK);
         AddTestCase(new P4OtherSystemCallTestCase(true), P4SIM_TEST_QUICK);
         AddTestCase(new P4OtherSystemCallTestCase(false), P4SIM_TEST_QUICK);
+        if (P4SwitchCore::DirectMetersCountSimulationTime())
+        {
+            AddTestCase(new P4OtherSystemMeterTestCase(true), P4SIM_TEST_QUICK);
+            AddTestCase(new P4OtherSystemMeterTestCase(false), P4SIM_TEST_QUICK);
+        }
         AddTestCase(new P4RuntimeQueueCallTestCase, P4SIM_TEST_QUICK);
     }
 } g_p4LatencyTestSuite;

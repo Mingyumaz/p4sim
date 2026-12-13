@@ -53,6 +53,7 @@ class TServer;
 
 class P4RuntimeCallTestCase;
 class P4OtherSystemCallTestCase;
+class P4OtherSystemMeterTestCase;
 class P4ThriftQueuedCallTestCase;
 class P4ThriftLockProbe;
 class P4WarnOnceThreadsTestCase;
@@ -1105,6 +1106,7 @@ class P4SwitchCore : public bm::Switch
     /// Put their switch into the mode of a simulator with a clock per thread
     friend class ::P4RuntimeCallTestCase;
     friend class ::P4OtherSystemCallTestCase;
+    friend class ::P4OtherSystemMeterTestCase;
     /// Holds the service lock while a write queues and the switch starts stopping
     friend class ::P4ThriftQueuedCallTestCase;
     /// Tells whether a call holds the service lock
