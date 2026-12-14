@@ -10,6 +10,10 @@ full-duplex `SwitchedEthernetChannel`. A switch can also have bridge ports
   arrives on a port goes through the pipeline, and the program picks the output
   ports. `P4Helper` creates it; its attributes are the P4 ones (`JsonPath`,
   `FlowTablePath`, `P4SwitchArch`, `SwitchRate`, ...).
+  The device's core inherits program loading, the simulation clock and the
+  runtime services from `P4ProgramCore`. Its subclass `P4SwitchCore` manages
+  the ports, pipeline timing, queues and learning. It waits for the switch
+  to drain before swapping programs.
 - **`SwitchedEthernetHostDevice`** (on each host) is a plain Ethernet NIC. It adds
   the Ethernet header, puts the frames on the channel one at a time from its
   transmit queue, and passes received payloads up to the IP stack.
