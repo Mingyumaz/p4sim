@@ -428,12 +428,6 @@ Attributes of ``ns3::P4SwitchNetDevice``:
    * - ``Mtu``
      - 1500
      - Maximum transmission unit
-   * - ``EnableTracing``
-     - false
-     - Deprecated, no effect; use the trace sources (see Output)
-   * - ``ChannelType``
-     - 0
-     - Deprecated, no effect; kept for older scripts
 
 The data rate and delay of a switched-Ethernet port are attributes of
 ``ns3::SwitchedEthernetChannel`` (``DataRate``, default 10 Gbps; ``Delay``).
@@ -545,7 +539,7 @@ Troubleshooting
 Validation
 **********
 
-The module has 24 test suites with 381 test cases, from unit tests of
+The module has 24 test suites with 380 test cases, from unit tests of
 single classes to packet tests that send frames through a switch and check the
 frames that leave it (``p4-packet``, with test files in the format of p4c's
 STF).  Among them:

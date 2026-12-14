@@ -1650,23 +1650,6 @@ void P4Controller::MeterResetRates(uint32_t index, const std::string &meterName,
   }
 }
 
-// The deprecated names of the meter-array functions
-void P4Controller::SetMeterRates(
-    uint32_t index, const std::string &meterName, size_t idx,
-    const std::vector<bm::Meter::rate_config_t> &configs) {
-  MeterSetRates(index, meterName, idx, configs);
-}
-
-void P4Controller::GetMeterRates(uint32_t index, const std::string &meterName,
-                                 size_t idx) {
-  MeterGetRates(index, meterName, idx);
-}
-
-void P4Controller::ResetMeterRates(uint32_t index, const std::string &meterName,
-                                   size_t idx) {
-  MeterResetRates(index, meterName, idx);
-}
-
 // ======= Register  Functions  =======
 void P4Controller::RegisterRead(uint32_t index, const std::string &registerName,
                                 size_t regIndex, bm::Data *value) {

@@ -84,13 +84,6 @@ class P4QueuedCore : public P4SwitchCore
     void QueuesChanged(uint32_t port) override;
 
     /**
-     * @brief Request a dequeue on ports 0 through 7 that have packets.
-     * @param workerId unused by the event-driven scheduler
-     * @return whether any of those ports had a queued packet
-     */
-    bool HandleEgressPipeline(size_t workerId) override;
-
-    /**
      * @brief Handle the end of link serialisation or a refused transmission.
      *
      * A bridge port sending directly for the Traffic Manager reports back to

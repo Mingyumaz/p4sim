@@ -100,6 +100,8 @@ cd ~/workdir/ns3.39
 
 `main` holds P4sim 2.x; version 2.0 added the switched-Ethernet ports, the event-driven egress (v1model, PSA and PNA), the traffic manager and `PipelineDelay`. `main-deprecated` keeps the 1.x line (v1.0.0 and its later fixes, bridge ports only); it gets no more changes.
 
+P4sim 2.4 was the last version to accept the `ChannelType` and `EnableTracing` attributes and the meter-array overloads of `P4Controller::SetMeterRates()`, `GetMeterRates()` and `ResetMeterRates()`. Remove the two attributes from scripts; they had no effect. An old meter-array call now fails to compile: use `MeterSetRates()`, `MeterGetRates()` and `MeterResetRates()` for a meter array; the calls for a table entry keep their names.
+
 ---
 
 ## P4sim Development Workflow
@@ -149,7 +151,6 @@ The P4 program and its flow tables define the forwarding; the P4 program sees ev
 | `ThriftAddress` | IP address that the Thrift server listens on, such as `127.0.0.1` for this machine alone; empty (default) = all addresses, as BMv2's `simple_switch`. A host name gives one of its addresses only (an IPv6 one first). The runtime CLI that the switch runs connects to it. Set the address before the server starts. Changing it afterwards ends the simulation |
 | `TargetProfile` | A target profile ([doc/latency-model.md](doc/latency-model.md)): `tofino-like` (per-packet latency by Models A and B, store-and-forward), `cut-through-reference` (a zero-buffer cut-through switch), or a JSON file. Replaces `PipelineDelay` for the packets that pass the ingress; empty (default) = none |
 | `LearningTable`, `LearningAction`, `ControlPlaneDelay` | A table that the switch fills from the program's digests, with the profile's capacity, eviction, aging and learning path |
-| `ChannelType`, `EnableTracing` | Deprecated, no effect; removed in the next major version. Trace packets with the trace sources of the devices (`MacTx`, `MacRx`, ...), `PacketSink` or `FlowMonitor` |
 
 ### Switch ports
 

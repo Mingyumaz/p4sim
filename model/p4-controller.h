@@ -661,29 +661,30 @@ public:
                        size_t meterIndex);
 
   /**
-   * @brief Set the rates of one meter of a meter array.
-   * @deprecated Use MeterSetRates(). This overload and the one for a table
-   * entry take an integer as third argument, so an int does not compile.
+   * @brief Removed: use MeterSetRates() for a meter array.
+   *
+   * Deleted rather than removed, so that an old call fails to compile: without
+   * this declaration, its size_t index would convert to the entry handle of the
+   * overload for a table entry.
    */
-  [[deprecated("use MeterSetRates()")]] void
-  SetMeterRates(uint32_t index, const std::string &meterName, size_t meterIndex,
-                const std::vector<bm::Meter::rate_config_t> &configs);
+  void SetMeterRates(uint32_t index, const std::string &meterName,
+                     size_t meterIndex,
+                     const std::vector<bm::Meter::rate_config_t> &configs) =
+      delete;
 
   /**
-   * @brief Log the rates of one meter of a meter array.
-   * @deprecated Use MeterGetRates() (see SetMeterRates()).
+   * @brief Removed: use MeterGetRates() for a meter array (see the deleted
+   * SetMeterRates()).
    */
-  [[deprecated("use MeterGetRates()")]] void
-  GetMeterRates(uint32_t index, const std::string &meterName,
-                size_t meterIndex);
+  void GetMeterRates(uint32_t index, const std::string &meterName,
+                     size_t meterIndex) = delete;
 
   /**
-   * @brief Reset the rates of one meter of a meter array.
-   * @deprecated Use MeterResetRates() (see SetMeterRates()).
+   * @brief Removed: use MeterResetRates() for a meter array (see the deleted
+   * SetMeterRates()).
    */
-  [[deprecated("use MeterResetRates()")]] void
-  ResetMeterRates(uint32_t index, const std::string &meterName,
-                  size_t meterIndex);
+  void ResetMeterRates(uint32_t index, const std::string &meterName,
+                       size_t meterIndex) = delete;
 
   // ======= Register  Functions  =======
 
