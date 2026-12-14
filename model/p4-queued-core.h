@@ -21,10 +21,14 @@
 #ifndef P4_QUEUED_CORE_H
 #define P4_QUEUED_CORE_H
 
+#include "ns3/event-id.h"
+#include "ns3/p4-queue-scheduler.h"
 #include "ns3/p4-switch-core.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <unordered_map>
 
 namespace ns3
 {
@@ -42,6 +46,45 @@ class P4QueuedCore : public P4SwitchCore
 
     /// Apply the pipeline rate and read the link rate of port 0 if available.
     void CalculateScheduleTime();
+
+    // ---- Event-driven scheduler ----
+
+    /**
+     * @brief Attempt to dequeue and process one packet from the output queues.
+     *
+     * ScheduleEgressIfNeeded() arranges this after enqueue or transmission.
+     * If rate limits hold the packet, retry at the next eligible time
+     * (P4QueueScheduler::GetNextDequeueTime()). A rate change from another
+     * system can make the packet eligible between the two scheduler calls.
+     *
+     * @param port  Egress port to dequeue from.
+     */
+    void EventDrivenEgressDequeue(uint32_t port);
+
+    /**
+     * @brief Schedule the earliest eligible dequeue for @p port.
+     *
+     * Called after enqueue, after egress processing and when the port becomes
+     * available. If the port can take a packet, replace any pending dequeue
+     * with one at the time the scheduler now gives, unless the queues are empty.
+     *
+     * @param port the egress port
+     */
+    void ScheduleEgressIfNeeded(uint32_t port);
+
+    /**
+     * @brief The scheduler says the next packet of \p port may leave at
+     * another time: ScheduleEgressIfNeeded() if the port has packets.
+     * @param port  The egress port.
+     */
+    void QueuesChanged(uint32_t port) override;
+
+    /**
+     * @brief Request a dequeue on ports 0 through 7 that have packets.
+     * @param workerId unused by the event-driven scheduler
+     * @return whether any of those ports had a queued packet
+     */
+    bool HandleEgressPipeline(size_t workerId) override;
 
     // === Queue configuration ===
     /// Set the capacity of one queue in packets.
@@ -76,6 +119,15 @@ class P4QueuedCore : public P4SwitchCore
                  uint64_t packetRate,
                  size_t nbQueuesPerPort);
 
+    /// Cancel all outstanding port events before the derived core is torn down.
+    void CancelPortEvents();
+
+    /**
+     * @brief The egress pipeline dropped or recirculated a packet of \p port:
+     * nothing goes to the port, which may take its next packet.
+     */
+    void EgressDone(uint32_t port);
+
     uint64_t m_packetId{0};     ///< Packet ID used in the receive log
     uint64_t m_switchRate;      ///< Packet rate of the whole pipeline (pps), 0 = no limit
     size_t m_nbQueuesPerPort;   ///< Number of priority queues per port
@@ -84,6 +136,40 @@ class P4QueuedCore : public P4SwitchCore
     /// Link rate of port 0, read at startup: seeds the Traffic Manager's PortRate and
     /// appears in log messages. Serialisation is timed by each port's channel.
     uint64_t m_linkRateBps{1000000000ULL};
+
+    // ---- Event-driven scheduler state ----
+
+    /**
+     * @brief Per-port transmission state.
+     *
+     * Set busy before handing the frame to the device so a reentrant enqueue
+     * sees the port as busy. PortTxComplete() clears it after serialisation.
+     * CancelPortEvents() cancels all three events when the core is torn down.
+     */
+    struct PortTxState
+    {
+        bool busy{false};
+        EventId pendingEvent{};    ///< Dequeue timer, replaced when eligibility changes
+        EventId txCompleteEvent{}; ///< PortTxComplete() for a frame the device refused
+        EventId bufferEvent{};     ///< TransmitFromBuffer(), scheduled by PortTxComplete()
+    };
+
+    /// Indexed by egress port number and created on first use.
+    std::unordered_map<uint32_t, PortTxState> m_portTxState;
+
+    /// Whether port \p port could send a frame now: it sends none, and its channel is free
+    bool TransmitterFree(uint32_t port);
+
+  private:
+    /**
+     * @brief Run the architecture's egress pipeline after a successful dequeue.
+     * @param outPort the egress port
+     * @param packet the packet taken from the queue
+     * @param info the queue, its remaining depth and the scheduler's output fields
+     */
+    virtual void ProcessEgress(size_t outPort,
+                               std::unique_ptr<bm::Packet>&& packet,
+                               const P4DequeueInfo& info) = 0;
 };
 
 } // namespace ns3
