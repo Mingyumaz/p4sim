@@ -181,9 +181,6 @@ the run time in the default build.
     1.1 to 1.3 times as fast, with the same results. Until then, `install.sh` and
     the `Dockerfile` build BMv2 with `patches/bmv2-field-fast-path.patch`.
   - Find BMv2 with CMake imported targets instead of the fixed `/usr/local/lib`.
-  - `set_pkg_config_env.sh` also writes `boost_system.pc` (Boost 1.83,
-    `-lboost_system`), which P4sim does not use; Ubuntu 26.04 has Boost 1.90 and
-    no `libboost_system`. Drop it, or derive the Boost version.
   - Upstream fix for `psa_switch_CLI` (1.15.9): `mirroring_delete` calls
     `mirroring_mapping_delete`, which the `psa_switch` service does not have;
     and the CLI does not import `InvalidMirroringOperation`, so any failed

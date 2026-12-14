@@ -11,16 +11,23 @@ Version: 1.15.0
 Libs: -L\${libdir} -lbmall
 Cflags: -I\${includedir}" >/usr/local/lib/pkgconfig/bm.pc
 
-echo "prefix=/usr/lib/
-exec_prefix=\${prefix}
-libdir=\${exec_prefix}
+# Remove only the exact file written by earlier versions of this script.
+legacy=/usr/local/lib/pkgconfig/boost_system.pc
+if [ -f "$legacy" ] && [ ! -L "$legacy" ] && cmp -s "$legacy" - <<'EOF'
+prefix=/usr/lib/
+exec_prefix=${prefix}
+libdir=${exec_prefix}
 includedir=/usr/include/boost
 
 Name: boost_system
 Description: Boost System
 Version: 1.83.0
-Libs: -L\${libdir} -lboost_system
-Cflags: -I\${includedir}" >/usr/local/lib/pkgconfig/boost_system.pc
+Libs: -L${libdir} -lboost_system
+Cflags: -I${includedir}
+EOF
+then
+    rm "$legacy"
+fi
 
 echo "prefix=/usr/local
 exec_prefix=\${prefix}
