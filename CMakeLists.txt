@@ -203,6 +203,8 @@ build_lib(
         model/p4-switch-core-thrift.cc
         model/p4-flow-table-values.cc
         model/p4-flow-table-program.cc
+        model/p4-flow-table-parser.cc
+        model/p4-flow-table-commands.cc
         model/p4-flow-table-loader.cc
         model/p4-core-v1model.cc
         model/p4-core-v1model-thrift.cc
