@@ -74,17 +74,6 @@ P4SwitchNetDevice::GetTypeId()
             .SetGroupName("P4sim")
             .AddConstructor<P4SwitchNetDevice>()
 
-            .AddAttribute("EnableTracing",
-                          "No effect. To trace packets, use the trace sources of the "
-                          "devices (MacTx, MacRx, ...), PacketSink or FlowMonitor.",
-                          BooleanValue(false),
-                          MakeBooleanAccessor(&P4SwitchNetDevice::m_enableTracing),
-                          MakeBooleanChecker(),
-                          TypeId::SupportLevel::DEPRECATED,
-                          "it has no effect and will be removed in the next major version. "
-                          "To trace packets, use the trace sources of the devices (MacTx, "
-                          "MacRx, ...), PacketSink or FlowMonitor.")
-
             .AddAttribute("EnableSwap",
                           "Allow swapping the P4 program at run time: load_new_config and "
                           "swap_configs of the runtime CLI, or P4Controller::LoadNewConfig() "
@@ -110,15 +99,6 @@ P4SwitchNetDevice::GetTypeId()
                           UintegerValue(SSWITCH_DROP_PORT),
                           MakeUintegerAccessor(&P4SwitchNetDevice::m_dropPort),
                           MakeUintegerChecker<uint32_t>())
-
-            .AddAttribute("ChannelType",
-                          "No effect: the ports are set by Attach() and AddBridgePort().",
-                          UintegerValue(P4CHANNELCSMA),
-                          MakeUintegerAccessor(&P4SwitchNetDevice::m_channelType),
-                          MakeUintegerChecker<uint32_t>(),
-                          TypeId::SupportLevel::DEPRECATED,
-                          "it has no effect and will be removed in the next major version. "
-                          "The ports are set by Attach() and AddBridgePort().")
 
             .AddAttribute("JsonPath",
                           "Path to the compiled P4 JSON file. "
@@ -404,8 +384,7 @@ P4SwitchNetDevice::GetTypeId()
 // ---------------------------------------------------------------------------
 
 P4SwitchNetDevice::P4SwitchNetDevice()
-    : m_enableTracing(false),
-      m_enableSwap(false),
+    : m_enableSwap(false),
       m_switchArch(P4SWITCH_ARCH_V1MODEL),
       m_bmLogLevel("off"),
       m_thriftPort(0),

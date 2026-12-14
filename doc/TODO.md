@@ -204,7 +204,3 @@ the run time in the default build.
     groups stay in use, and `P4SwitchCore::reset_state()` cannot delete them;
     it then warns and leaves the groups of that action profile alone until a
     new program is loaded.
-- **Deprecated, to remove in the next major version:** the attributes
-  `ChannelType` and `EnableTracing`, and the meter-array overloads of
-  `P4Controller::SetMeterRates()`, `GetMeterRates()` and `ResetMeterRates()`
-  (replaced by `MeterSetRates()`, `MeterGetRates()` and `MeterResetRates()`).

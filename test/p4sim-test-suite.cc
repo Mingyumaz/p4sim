@@ -4,11 +4,11 @@
 /*
  * Switch set-up: every architecture loads its P4 program and uses no BMv2 port
  * manager, Thrift ports never collide, BmLogLevel controls the BMv2 pipeline log
- * (off by default), the deprecated attributes are still accepted, errors in a
- * flow table are reported, and a switch runs commands again during the
- * simulation. WarnOnce() prints each warning once, also from several threads at
- * once. The switches have no ports, so no packet is sent, and only those of the
- * two flow-table test cases have a flow table and so a Thrift server.
+ * (off by default), errors in a flow table are reported, and a switch runs
+ * commands again during the simulation. WarnOnce() prints each warning once,
+ * also from several threads at once. The switches have no ports, so no packet
+ * is sent, and only those of the two flow-table test cases have a flow table
+ * and so a Thrift server.
  */
 
 #include "ns3/core-module.h"
@@ -429,40 +429,6 @@ class P4FlowTableAgainTestCase : public P4TestCase
 
 /**
  * \ingroup p4sim-tests
- * ChannelType and EnableTracing have no effect and are deprecated: a script that
- * still sets them runs, and ns-3 warns about them.
- */
-class P4DeprecatedAttributesTestCase : public P4TestCase
-{
-  public:
-    P4DeprecatedAttributesTestCase()
-        : P4TestCase("ChannelType and EnableTracing are deprecated but accepted")
-    {
-    }
-
-  private:
-    void DoRun() override
-    {
-        Ptr<P4SwitchNetDevice> sw = CreateObject<P4SwitchNetDevice>();
-        sw->SetAttribute("ChannelType", UintegerValue(P4CHANNELP2P));
-        sw->SetAttribute("EnableTracing", BooleanValue(true));
-        TypeId tid = P4SwitchNetDevice::GetTypeId();
-        for (const std::string name : {"ChannelType", "EnableTracing"})
-        {
-            bool deprecated = false;
-            for (std::size_t i = 0; i < tid.GetAttributeN(); i++)
-            {
-                TypeId::AttributeInformation info = tid.GetAttribute(i);
-                deprecated = deprecated || (info.name == name &&
-                                            info.supportLevel == TypeId::SupportLevel::DEPRECATED);
-            }
-            NS_TEST_EXPECT_MSG_EQ(deprecated, true, name << " is not deprecated");
-        }
-    }
-};
-
-/**
- * \ingroup p4sim-tests
  * BmLogLevel: "off" writes no BMv2 pipeline log, "debug" does (loading the JSON
  * logs debug lines). A log file left by an earlier run, even a second ago, is not
  * mistaken for a new one: the logs are listed before the switch is created (its
@@ -724,7 +690,6 @@ class P4simTestSuite : public TestSuite
         AddTestCase(new P4ThriftPortTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4BmLogLevelTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4BmLogLevelDefaultTestCase, P4SIM_TEST_QUICK);
-        AddTestCase(new P4DeprecatedAttributesTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4FlowTableErrorsTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4FlowTableAgainTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4WarnOnceThreadsTestCase, P4SIM_TEST_QUICK);

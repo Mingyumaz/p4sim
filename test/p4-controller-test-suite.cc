@@ -676,8 +676,7 @@ class P4ControllerArchFlowEntryTestCase : public P4TestCase
  * \ingroup p4sim-tests
  * Meter arrays: the rates of one meter are set, read and reset, and the other
  * meters of the array keep no rates. P4Controller and P4RuntimeApi read the same
- * rates; a failed read gives none. The index is an int, which the old overloads
- * (SetMeterRates() with a size_t) did not accept.
+ * rates. A failed read gives none. The index is an int.
  */
 class P4ControllerMeterTestCase : public P4TestCase
 {

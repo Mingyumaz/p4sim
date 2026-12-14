@@ -281,15 +281,6 @@ P4PnaNic::HandleIngressPipeline()
         "Dummy functions for handling ingress pipeline, use main_processing_pipeline instead");
 }
 
-bool
-P4PnaNic::HandleEgressPipeline(size_t workerId)
-{
-    NS_LOG_FUNCTION(this);
-    NS_LOG_DEBUG(
-        "Dummy functions for handling egress pipeline, use main_processing_pipeline instead");
-    return false;
-}
-
 void
 P4PnaNic::EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet)
 {

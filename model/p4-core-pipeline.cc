@@ -497,14 +497,6 @@ P4CorePipeline::HandleIngressPipeline()
     NS_LOG_DEBUG("Dummy functions for handling ingress pipeline, use ReceivePacket instead");
 }
 
-bool
-P4CorePipeline::HandleEgressPipeline(size_t workerId)
-{
-    NS_LOG_FUNCTION(this);
-    NS_LOG_DEBUG("Dummy functions for handling egress pipeline, use ReceivePacket instead");
-    return false;
-}
-
 void
 P4CorePipeline::EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet)
 {

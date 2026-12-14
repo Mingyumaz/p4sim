@@ -121,26 +121,6 @@ P4QueuedCore::TransmitterFree(uint32_t port)
     return !(ch && ch->IsBusy(m_switchNetDevice->GetPortDeviceId(port)));
 }
 
-bool
-P4QueuedCore::HandleEgressPipeline(size_t workerId)
-{
-    NS_LOG_FUNCTION("HandleEgressPipeline (event-driven, per-port)");
-
-    // Both targets have always scanned ports 0 through 7 here, regardless
-    // of the configured number of queues per port.
-    constexpr int nPorts = 8;
-    bool any_queued = false;
-    for (int i = 0; i < nPorts; i++)
-    {
-        if (m_queueScheduler->GetSize(i) > 0)
-        {
-            any_queued = true;
-            ScheduleEgressIfNeeded(static_cast<uint32_t>(i));
-        }
-    }
-    return any_queued;
-}
-
 void
 P4QueuedCore::ScheduleEgressIfNeeded(uint32_t port)
 {

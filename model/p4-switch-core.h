@@ -590,13 +590,6 @@ class P4SwitchCore : public P4ProgramCore
     void ForgetArrival(uint64_t packetId);
 
     /**
-     * @brief Egress processing pipeline
-     * @param workerId the worker ID
-     * @return bool true if the packet is processed successfully, false otherwise
-     */
-    virtual bool HandleEgressPipeline(size_t workerId) = 0;
-
-    /**
      * @brief If a swap waits (see swap_configs()), check after the current event
      *        whether the switch still holds a packet, and swap if not. Call it
      *        where a packet may leave the switch: sent, dropped or done.

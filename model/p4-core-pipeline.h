@@ -127,11 +127,6 @@ class P4CorePipeline : public P4SwitchCore
      */
     void EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet) override;
 
-    /**
-     * @brief [override, dummy] Handle the egress pipeline
-     */
-    bool HandleEgressPipeline(size_t workerId) override;
-
   protected:
     /**
      * @brief [override] A recirculated packet passes the pipeline again, now
