@@ -23,7 +23,7 @@
 
 #include "ns3/p4-queue-scheduler.h"
 #include "ns3/p4-queue.h"
-#include "ns3/p4-switch-core.h"
+#include "ns3/p4-queued-core.h"
 #include "ns3/p4-traffic-manager.h"
 #include "ns3/switched-ethernet-channel.h"
 
@@ -45,7 +45,7 @@
 namespace ns3
 {
 
-class P4CoreV1model : public P4SwitchCore
+class P4CoreV1model : public P4QueuedCore
 {
   public:
     // === Constructor & Destructor ===
@@ -77,18 +77,14 @@ class P4CoreV1model : public P4SwitchCore
                       int inPort,
                       uint16_t protocol,
                       const Address& destination) override;
-    void swap_notify_() override;
-    void ProgramSwapped() override;
     void QueuesChanged(uint32_t port) override;
     void start_and_return_() override;
-    void reset_target_state_() override;
     void HandleIngressPipeline() override;
     size_t GetNInputPackets() const override;
     void EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet) override;
     bool HandleEgressPipeline(size_t workerId) override;
 
     // === Scheduling ===
-    void CalculateScheduleTime();
     void EventDrivenEgressDequeue(uint32_t port);
     void ScheduleEgressIfNeeded(uint32_t port);
     void PortTxComplete(uint32_t port);
@@ -122,21 +118,6 @@ class P4CoreV1model : public P4SwitchCore
                        PktInstanceTypeV1model copyType,
                        int fieldListId);
 
-    // === Queue configuration ===
-    int SetEgressPriorityQueueDepth(size_t port, size_t priority, size_t depthPkts);
-    int SetEgressQueueDepth(size_t port, size_t depthPkts);
-    int SetAllEgressQueueDepths(size_t depthPkts);
-    int SetEgressPriorityQueueRate(size_t port, size_t priority, uint64_t ratePps);
-    int SetEgressQueueRate(size_t port, uint64_t ratePps);
-    int SetAllEgressQueueRates(uint64_t ratePps);
-
-    /// @brief The number of priority queues per port
-    size_t GetNQueuesPerPort() const;
-    /// @brief The capacity of an egress queue in packets (set_queue_depth)
-    size_t GetEgressPriorityQueueDepth(size_t port, size_t priority) const;
-    /// @brief The rate of an egress queue in packets per second, 0 = no limit (set_queue_rate)
-    uint64_t GetEgressPriorityQueueRate(size_t port, size_t priority) const;
-
   protected:
     /**
      * @brief Add the "simple_switch" Thrift service, which simple_switch_CLI uses
@@ -146,13 +127,9 @@ class P4CoreV1model : public P4SwitchCore
     void AddThriftServices() override;
 
   private:
-    uint64_t m_packetId;
-    uint64_t m_switchRate;
-
     Time m_timeInterval;       ///< Statistics logging interval
     double m_virtualQueueRate; ///< Per-queue rate (pps)
 
-    size_t m_nbQueuesPerPort;
     uint64_t m_startTimestamp; ///< Simulation start timestamp
 
     std::unique_ptr<InputBuffer> input_buffer;
@@ -165,7 +142,6 @@ class P4CoreV1model : public P4SwitchCore
      */
     struct ProgramObjects
     {
-        bool found{false};                  ///< found for the loaded program
         size_t headers{0};                  ///< the headers of the program's PHV (a check)
         bm::Parser* parser{nullptr};        ///< "parser"
         bm::Pipeline* ingress{nullptr};     ///< "ingress"
@@ -259,10 +235,6 @@ class P4CoreV1model : public P4SwitchCore
      * nothing goes to the port, which may take its next packet.
      */
     void EgressDone(uint32_t port);
-
-    /// Link rate of port 0, read at startup: seeds the Traffic Manager's PortRate and
-    /// appears in log messages. Serialisation is timed by each port's channel.
-    uint64_t m_linkRateBps{1000000000ULL};
 
     // ---- VOQ + fabric Traffic Manager (opt-in) ----
 

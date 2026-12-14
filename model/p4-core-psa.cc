@@ -80,10 +80,7 @@ P4CorePsa::P4CorePsa(P4SwitchNetDevice* net_device,
                      size_t input_buffer_size,
                      size_t queue_buffer_size,
                      size_t nb_queues_per_port)
-    : P4SwitchCore(net_device, enable_swap),
-      m_packetId(0),
-      m_switchRate(packet_rate),
-      m_nbQueuesPerPort(nb_queues_per_port),
+    : P4QueuedCore(net_device, enable_swap, packet_rate, nb_queues_per_port),
       m_inputBufferSize(input_buffer_size),
       input_buffer(input_buffer_size),
       output_buffer(SSWITCH_VIRTUAL_QUEUE_NUM_PSA)
@@ -470,23 +467,10 @@ P4CorePsa::PortTxComplete(uint32_t port)
     }
 }
 
-void
-P4CorePsa::swap_notify_()
-{
-    NS_LOG_FUNCTION("p4_switch has been notified of a config swap");
-    CheckQueueingMetadata();
-}
-
-void
-P4CorePsa::ProgramSwapped()
-{
-    m_program.found = false; // the new program has other objects and another PHV
-}
-
 const P4CorePsa::ProgramObjects&
 P4CorePsa::Program(bm::PHV* phv)
 {
-    if (m_program.found)
+    if (m_programFound)
     {
         // Every PHV until the next swap is the program's (ProgramSwapped())
         NS_ASSERT_MSG(phv->num_headers() == m_program.headers,
@@ -544,19 +528,12 @@ P4CorePsa::Program(bm::PHV* phv)
     {
         p.outputFields.push_back(name.empty() ? PhvField{} : Required(FindField(phv, name), name));
     }
-    p.found = true;
     p.headers = phv->num_headers();
     m_program = std::move(p);
+    m_programFound = true;
     NS_LOG_INFO("PSA switch ID " << m_p4SwitchId
                                  << ": found the fields and objects of the program");
     return m_program;
-}
-
-void
-P4CorePsa::reset_target_state_()
-{
-    NS_LOG_DEBUG("Resetting simple_switch target-specific state");
-    get_component<bm::McSimplePreLAG>()->reset_state();
 }
 
 int
@@ -906,97 +883,9 @@ P4CorePsa::MultiCastPacket(bm::Packet* packet,
 }
 
 void
-P4CorePsa::CalculateScheduleTime()
-{
-    // SwitchRate limits the whole pipeline (see StartIngress()); 0 = no limit.
-    // The egress queues have no rate limit unless SetEgressQueueRate() and the
-    // like set one, as in BMv2.
-    SetPipelineRate(m_switchRate);
-
-    // Try to obtain the physical link rate from port 0 so that
-    // the event-driven scheduler can model per-packet transmission delay
-    // accurately.  Fall back to 1 Gbps if no port is attached yet.
-    if (m_switchNetDevice && m_switchNetDevice->GetNPorts() > 0)
-    {
-        uint64_t rate = m_switchNetDevice->GetPortDataRate(0).GetBitRate();
-        if (rate > 0)
-        {
-            m_linkRateBps = rate;
-            NS_LOG_INFO("PSA Switch ID "
-                        << m_p4SwitchId << ": link rate from port 0 = " << m_linkRateBps << " bps");
-        }
-        else
-        {
-            NS_LOG_DEBUG("PSA Switch ID " << m_p4SwitchId
-                                          << ": no data rate on port 0; using default 1 Gbps");
-        }
-    }
-
-    NS_LOG_DEBUG("Switch ID: " << m_p4SwitchId << " SwitchRate = " << m_switchRate
-                               << " pps (0 = no limit), link rate = " << m_linkRateBps << " bps");
-}
-
-// The queue commands take the queue, as in a psa_switch with priority queues:
-// priority p of the program is queue nbQueues - 1 - p (EnqueueNow())
-
-int
-P4CorePsa::SetEgressPriorityQueueDepth(size_t port, size_t priority, const size_t depth_pkts)
-{
-    return m_queueScheduler->SetCapacity(port, priority, depth_pkts);
-}
-
-int
-P4CorePsa::SetEgressQueueDepth(size_t port, const size_t depth_pkts)
-{
-    return m_queueScheduler->SetPortCapacity(port, depth_pkts);
-}
-
-int
-P4CorePsa::SetAllEgressQueueDepths(const size_t depth_pkts)
-{
-    return m_queueScheduler->SetAllCapacities(depth_pkts);
-}
-
-int
-P4CorePsa::SetEgressPriorityQueueRate(size_t port, size_t priority, const uint64_t rate_pps)
-{
-    return m_queueScheduler->SetRate(port, priority, rate_pps);
-}
-
-int
-P4CorePsa::SetEgressQueueRate(size_t port, const uint64_t rate_pps)
-{
-    return m_queueScheduler->SetPortRate(port, rate_pps);
-}
-
-int
-P4CorePsa::SetAllEgressQueueRates(const uint64_t rate_pps)
-{
-    return m_queueScheduler->SetAllRates(rate_pps);
-}
-
-size_t
-P4CorePsa::GetNQueuesPerPort() const
-{
-    return m_nbQueuesPerPort;
-}
-
-void
 P4CorePsa::SetClassOfServiceQueues(bool enable)
 {
     m_classOfServiceQueues = enable;
-}
-
-size_t
-P4CorePsa::GetEgressPriorityQueueDepth(size_t port, size_t priority) const
-{
-    return m_queueScheduler->GetCapacity(port, priority);
-}
-
-uint64_t
-P4CorePsa::GetEgressPriorityQueueRate(size_t port, size_t priority) const
-{
-    return m_queueScheduler->GetRate(port, priority);
 }
 
 } // namespace ns3

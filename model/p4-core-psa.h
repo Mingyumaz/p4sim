@@ -20,7 +20,7 @@
 #define P4_CORE_PSA_H
 
 #include "ns3/p4-queue.h"
-#include "ns3/p4-switch-core.h"
+#include "ns3/p4-queued-core.h"
 
 #include <unordered_map>
 #include <vector>
@@ -30,7 +30,7 @@
 namespace ns3
 {
 
-class P4CorePsa : public P4SwitchCore
+class P4CorePsa : public P4QueuedCore
 {
   public:
     // === Constructor & Destructor ===
@@ -59,8 +59,6 @@ class P4CorePsa : public P4SwitchCore
                       int inPort,
                       uint16_t protocol,
                       const Address& destination) override;
-
-    void CalculateScheduleTime();
 
     // ---- Event-driven scheduler ----
 
@@ -108,9 +106,6 @@ class P4CorePsa : public P4SwitchCore
     // === override ===
 
     void start_and_return_() override;
-    void swap_notify_() override;
-    void ProgramSwapped() override;
-    void reset_target_state_() override;
 
     void HandleIngressPipeline() override;
     size_t GetNInputPackets() const override;
@@ -121,17 +116,6 @@ class P4CorePsa : public P4SwitchCore
                          unsigned int mgid,
                          PktInstanceTypePsa path,
                          unsigned int class_of_service);
-
-    // Queue Configuration
-    int SetEgressPriorityQueueDepth(size_t port, size_t priority, size_t depthPkts);
-    int SetEgressQueueDepth(size_t port, size_t depthPkts);
-    int SetAllEgressQueueDepths(size_t depthPkts);
-    int SetEgressPriorityQueueRate(size_t port, size_t priority, uint64_t ratePps);
-    int SetEgressQueueRate(size_t port, uint64_t ratePps);
-    int SetAllEgressQueueRates(uint64_t ratePps);
-
-    /// @brief The number of priority queues per port
-    size_t GetNQueuesPerPort() const;
 
     /**
      * @brief Let the class of service choose the output queue (the
@@ -145,11 +129,6 @@ class P4CorePsa : public P4SwitchCore
      */
     void SetClassOfServiceQueues(bool enable);
 
-    /// @brief The capacity of an egress queue in packets (set_queue_depth)
-    size_t GetEgressPriorityQueueDepth(size_t port, size_t priority) const;
-    /// @brief The rate of an egress queue in packets per second, 0 = no limit (set_queue_rate)
-    uint64_t GetEgressPriorityQueueRate(size_t port, size_t priority) const;
-
   protected:
     /**
      * @brief Add the "psa_switch" Thrift service, which psa_switch_CLI uses for
@@ -160,9 +139,6 @@ class P4CorePsa : public P4SwitchCore
 
   private:
     static constexpr uint32_t PSA_PORT_RECIRCULATE = 0xfffffffa;
-    uint64_t m_packetId;
-    uint64_t m_switchRate; //!< Packet rate of the whole pipeline (pps), 0 = no limit
-    size_t m_nbQueuesPerPort;
     size_t m_inputBufferSize;           //!< Capacity of input_buffer (packets)
     bool m_classOfServiceQueues{false}; //!< see SetClassOfServiceQueues()
 
@@ -174,7 +150,6 @@ class P4CorePsa : public P4SwitchCore
      */
     struct ProgramObjects
     {
-        bool found{false};                      ///< found for the loaded program
         size_t headers{0};                      ///< the headers of the program's PHV (a check)
         bm::Parser* ingressParser{nullptr};     ///< "ingress_parser"
         bm::Pipeline* ingress{nullptr};         ///< "ingress"
@@ -281,12 +256,6 @@ class P4CorePsa : public P4SwitchCore
      * nothing goes to the port, which may take its next packet.
      */
     void EgressDone(uint32_t port);
-
-    /**
-     * @brief Link rate of port 0 (bits per second), for log messages only.
-     * Serialisation is timed by each port's channel.
-     */
-    uint64_t m_linkRateBps{1000000000ULL};
 };
 
 } // namespace ns3
