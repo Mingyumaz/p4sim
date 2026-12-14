@@ -25,13 +25,11 @@
 #include "ns3/p4-queue.h"
 #include "ns3/p4-queued-core.h"
 #include "ns3/p4-traffic-manager.h"
-#include "ns3/switched-ethernet-channel.h"
 
 #include <bm/bm_sim/counters.h>
 #include <bm/bm_sim/phv.h>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #define SSWITCH_VIRTUAL_QUEUE_NUM_V1MODEL 8
@@ -81,9 +79,6 @@ class P4CoreV1model : public P4QueuedCore
     void HandleIngressPipeline() override;
     size_t GetNInputPackets() const override;
     void EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet) override;
-
-    // === Scheduling ===
-    void PortTxComplete(uint32_t port);
 
     // === Optional VOQ + fabric Traffic Manager (opt-in, default OFF) ===
     //
@@ -184,27 +179,6 @@ class P4CoreV1model : public P4QueuedCore
                        std::unique_ptr<bm::Packet>&& packet,
                        const P4DequeueInfo& info) override;
 
-    /**
-     * @brief A frame has passed the egress pipeline: append it to the port's
-     * transfer buffer, send the oldest frame if the port is free, and let the
-     * port take its next packet if there is room (see
-     * P4SwitchCore::SetTransferBufferSize()).
-     */
-    void SendOrBuffer(uint32_t port, TransferFrame&& frame);
-
-    /// Send the oldest frame of the port's transfer buffer; the port is busy until
-    /// the device calls PortTxComplete()
-    /// @return whether the device took the frame
-    bool TransmitNext(uint32_t port);
-
-    /**
-     * @brief Send the oldest frame of the port's transfer buffer if the port is
-     * free, then let the port take its next packet. PortTxComplete() schedules it
-     * in the same instant: the device calls PortTxComplete() from its end of
-     * transmission, and does not expect a new frame from there.
-     */
-    void TransmitFromBuffer(uint32_t port);
-
     // ---- VOQ + fabric Traffic Manager (opt-in) ----
 
     /// When true, HandleIngressPipeline's Enqueue() steers packets into m_trafficManager
@@ -246,24 +220,6 @@ class P4CoreV1model : public P4QueuedCore
     /// is in flight per port in completion-driven egress, so at most one entry
     /// per port.  Cancelled in the destructor before m_trafficManager->Dispose().
     std::unordered_map<uint32_t, EventId> m_pendingTxDone;
-
-    /// Bridge ports that are sending a frame of the TM: their device reports
-    /// the end through PortTxComplete(), which then notifies the TM
-    std::unordered_set<uint32_t> m_tmFrameOnBridgePort;
-
-    /// Ports with a transfer buffer whose last frame of the TM went into the
-    /// buffer, and the TM waits until the port can take its next packet
-    /// (ReleaseTmFrame())
-    std::unordered_set<uint32_t> m_tmFrameInBuffer;
-
-    /**
-     * @brief With a transfer buffer: if the TM waits for \p port and the port can
-     * take its next packet (it is idle, or its buffer has room), notify the TM,
-     * which then hands the port its next frame. The TM counts its frame as
-     * transmitted then: the transfer buffer never drops. (A frame that the
-     * device refuses at once, in SendOrBuffer(), counts as dropped.)
-     */
-    void ReleaseTmFrame(uint32_t port);
 }; // class P4CoreV1model
 
 } // namespace ns3

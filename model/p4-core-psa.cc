@@ -18,13 +18,9 @@
 
 #include "ns3/p4-core-psa.h"
 
-#include "ns3/data-rate.h"
 #include "ns3/p4-switch-net-device.h"
-#include "ns3/p4sim-ns3-compat.h"
 #include "ns3/psa-externs.h"
-#include "ns3/switched-ethernet-channel.h"
 #include "ns3/register-access-v1model.h"
-#include "ns3/simulator.h"
 
 NS_LOG_COMPONENT_DEFINE("P4CorePsa");
 
@@ -267,78 +263,6 @@ P4CorePsa::ProcessEgress(size_t out_port,
     int addr_index = RegisterAccess::get_ns_address(bm_packet.get());
     Ptr<Packet> ns_packet = this->ConvertToNs3Packet(std::move(bm_packet));
     SendOrBuffer(static_cast<uint32_t>(out_port), TransferFrame{ns_packet, protocol, addr_index});
-}
-
-void
-P4CorePsa::SendOrBuffer(uint32_t port, TransferFrame&& frame)
-{
-    m_transferBuffers[port].push_back(std::move(frame));
-    if (TransmitterFree(port))
-    {
-        TransmitNext(port);
-    }
-    // With a transfer buffer, the port can take its next packet while it sends
-    ScheduleEgressIfNeeded(port);
-}
-
-void
-P4CorePsa::TransmitNext(uint32_t port)
-{
-    std::deque<TransferFrame>& buffer = m_transferBuffers[port];
-    TransferFrame frame = std::move(buffer.front());
-    buffer.pop_front();
-    CheckPendingSwap(); // the last buffered frame may leave the switch now
-
-    auto& pstate = m_portTxState[port];
-    pstate.busy = true;
-    if (!m_switchNetDevice->SendNs3Packet(frame.packet,
-                                          static_cast<int>(port),
-                                          frame.protocol,
-                                          GetDestination(frame.addressIndex)))
-    {
-        // Dropped by the device: nothing is on the wire, free the port.
-        pstate.txCompleteEvent = Simulator::ScheduleNow(&P4CorePsa::PortTxComplete, this, port);
-    }
-}
-
-void
-P4CorePsa::TransmitFromBuffer(uint32_t port)
-{
-    m_portTxState[port].bufferEvent = EventId();
-    if (GetTransferBufferLength(port) > 0 && TransmitterFree(port))
-    {
-        TransmitNext(port);
-    }
-    // The transfer buffer has room again
-    ScheduleEgressIfNeeded(port);
-}
-
-void
-P4CorePsa::PortTxComplete(uint32_t port)
-{
-    NS_LOG_FUNCTION(this << port);
-    CheckPendingSwap(); // a frame left the port, or the device refused it
-    auto& pstate = m_portTxState[port];
-    pstate.busy = false;
-
-    if (GetTransferBufferLength(port) > 0)
-    {
-        // The next frame waits in the transfer buffer: send it in this instant,
-        // after the device has finished its end of transmission
-        if (!P4simIsPending(pstate.bufferEvent))
-        {
-            pstate.bufferEvent = Simulator::ScheduleNow(&P4CorePsa::TransmitFromBuffer, this, port);
-        }
-    }
-    else if (m_queueScheduler->GetSize(port) > 0)
-    {
-        NS_LOG_DEBUG("PSA port " << port << ": PortTxComplete – more packets queued");
-        ScheduleEgressIfNeeded(port);
-    }
-    else
-    {
-        NS_LOG_DEBUG("PSA port " << port << ": PortTxComplete – queue empty, port idle");
-    }
 }
 
 const P4CorePsa::ProgramObjects&

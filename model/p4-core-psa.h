@@ -59,16 +59,6 @@ class P4CorePsa : public P4QueuedCore
                       uint16_t protocol,
                       const Address& destination) override;
 
-    /**
-     * @brief Callback invoked when link serialisation of a packet finishes.
-     *
-     * Marks the port free and calls ScheduleEgressIfNeeded() to drain the
-     * next queued packet.
-     *
-     * @param port  The egress port whose transmission just completed.
-     */
-    void PortTxComplete(uint32_t port);
-
     // === override ===
 
     void start_and_return_() override;
@@ -175,26 +165,6 @@ class P4CorePsa : public P4QueuedCore
     void ProcessEgress(size_t outPort,
                        std::unique_ptr<bm::Packet>&& packet,
                        const P4DequeueInfo& info) override;
-
-    /**
-     * @brief A frame has passed the egress pipeline: append it to the port's
-     * transfer buffer, send the oldest frame if the port is free, and let the
-     * port take its next packet if there is room (see
-     * P4SwitchCore::SetTransferBufferSize()).
-     */
-    void SendOrBuffer(uint32_t port, TransferFrame&& frame);
-
-    /// Send the oldest frame of the port's transfer buffer; the port is busy until
-    /// the device calls PortTxComplete()
-    void TransmitNext(uint32_t port);
-
-    /**
-     * @brief Send the oldest frame of the port's transfer buffer if the port is
-     * free, then let the port take its next packet. PortTxComplete() schedules it
-     * in the same instant: the device calls PortTxComplete() from its end of
-     * transmission, and does not expect a new frame from there.
-     */
-    void TransmitFromBuffer(uint32_t port);
 };
 
 } // namespace ns3

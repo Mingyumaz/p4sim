@@ -25,11 +25,9 @@
 #include "ns3/boolean.h"
 #include "ns3/data-rate.h"
 #include "ns3/p4-switch-net-device.h"
-#include "ns3/p4sim-ns3-compat.h"
 #include "ns3/primitives-v1model.h"
 #include "ns3/register-access-v1model.h"
 #include "ns3/simulator.h"
-#include "ns3/switched-ethernet-channel.h"
 #include "ns3/uinteger.h"
 
 #include <cstdint>
@@ -197,6 +195,13 @@ P4CoreV1model::start_and_return_()
         else
         {
             m_trafficManager = CreateObject<P4TrafficManager>();
+            if (!m_tmPorts)
+            {
+                m_tmPorts = std::make_unique<TmPortState>();
+                m_tmPorts->notify = [this](uint32_t port, TmTxOutcome outcome) {
+                    ScheduleTmNotifyTxDone(port, Time(0), outcome);
+                };
+            }
             m_trafficManager->SetAttribute("EventDriven", BooleanValue(true));
             // Completion-driven egress: the TM selects the next frame, but the
             // channel/PHY decides when it has finished serialising and signals
@@ -358,108 +363,6 @@ P4CoreV1model::ProcessEgress(size_t out_port,
                                                               << " bytes, Port: " << out_port);
 
     SendOrBuffer(static_cast<uint32_t>(out_port), TransferFrame{ns_packet, protocol, addr_index});
-}
-
-void
-P4CoreV1model::SendOrBuffer(uint32_t port, TransferFrame&& frame)
-{
-    std::deque<TransferFrame>& buffer = m_transferBuffers[port];
-    buffer.push_back(std::move(frame));
-    if (TransmitterFree(port))
-    {
-        const bool alone = buffer.size() == 1; // the frame itself leaves now
-        if (!TransmitNext(port) && alone && m_tmFrameInBuffer.erase(port) > 0)
-        {
-            // The device refused the TM's frame at once: the TM counts it as
-            // dropped, as without a transfer buffer
-            ScheduleTmNotifyTxDone(port, Time(0), TmTxOutcome::DROPPED);
-        }
-    }
-    // With a transfer buffer, the port can take its next packet while it sends
-    ScheduleEgressIfNeeded(port);
-    ReleaseTmFrame(port);
-}
-
-bool
-P4CoreV1model::TransmitNext(uint32_t port)
-{
-    std::deque<TransferFrame>& buffer = m_transferBuffers[port];
-    TransferFrame frame = std::move(buffer.front());
-    buffer.pop_front();
-    CheckPendingSwap(); // the last buffered frame may leave the switch now
-
-    // Mark the port busy so that any re-entrant Enqueue() correctly sees it as
-    // occupied, then transmit. The device calls PortTxComplete() once the
-    // channel has serialised the frame.
-    auto& pstate = m_portTxState[port];
-    pstate.busy = true;
-    if (!m_switchNetDevice->SendNs3Packet(frame.packet,
-                                          static_cast<int>(port),
-                                          frame.protocol,
-                                          GetDestination(frame.addressIndex)))
-    {
-        // Dropped by the device: nothing is on the wire, free the port.
-        pstate.txCompleteEvent = Simulator::ScheduleNow(&P4CoreV1model::PortTxComplete, this, port);
-        return false;
-    }
-    return true;
-}
-
-void
-P4CoreV1model::TransmitFromBuffer(uint32_t port)
-{
-    m_portTxState[port].bufferEvent = EventId();
-    if (GetTransferBufferLength(port) > 0 && TransmitterFree(port))
-    {
-        TransmitNext(port);
-    }
-    // The transfer buffer has room again
-    ScheduleEgressIfNeeded(port);
-    ReleaseTmFrame(port);
-}
-
-// ---------------------------------------------------------------------------
-// PortTxComplete — wire is free, service the next packet
-// ---------------------------------------------------------------------------
-
-void
-P4CoreV1model::PortTxComplete(uint32_t port)
-{
-    NS_LOG_FUNCTION(this << port);
-    if (m_tmFrameOnBridgePort.erase(port) > 0)
-    {
-        // The bridge port has sent the TM's frame (see TmTransmit()). Notify the
-        // TM in an event of its own: the device calls this from its end of
-        // transmission, and the TM sends the port's next frame at once.
-        ScheduleTmNotifyTxDone(port, Time(0), TmTxOutcome::TRANSMITTED);
-        return;
-    }
-    CheckPendingSwap(); // a frame left the port, or the device refused it
-
-    auto& pstate = m_portTxState[port];
-    pstate.busy = false;
-
-    if (GetTransferBufferLength(port) > 0)
-    {
-        // The next frame waits in the transfer buffer: send it in this instant,
-        // after the device has finished its end of transmission
-        if (!P4simIsPending(pstate.bufferEvent))
-        {
-            pstate.bufferEvent =
-                Simulator::ScheduleNow(&P4CoreV1model::TransmitFromBuffer, this, port);
-        }
-    }
-    else if (m_queueScheduler->GetSize(port) > 0)
-    {
-        NS_LOG_DEBUG("Port " << port
-                             << ": PortTxComplete – queued packets remain in the output queues,"
-                                " scheduling next dequeue");
-        ScheduleEgressIfNeeded(port);
-    }
-    else
-    {
-        NS_LOG_DEBUG("Port " << port << ": PortTxComplete – all queues empty, port idle");
-    }
 }
 
 int
@@ -1106,7 +1009,7 @@ P4CoreV1model::TmTransmit(uint32_t outPort, uint8_t priority, std::unique_ptr<Tm
         // As on the output-queue path, the frame waits in the port's transfer
         // buffer, and the port takes its next packet (here: the TM hands it the
         // next frame) as soon as the buffer has room
-        m_tmFrameInBuffer.insert(outPort);
+        m_tmPorts->inBuffer.insert(outPort);
         SendOrBuffer(outPort, TransferFrame{ns_packet, protocol, addr_index});
         return;
     }
@@ -1125,7 +1028,7 @@ P4CoreV1model::TmTransmit(uint32_t outPort, uint8_t priority, std::unique_ptr<Tm
     const bool bridgePort = static_cast<bool>(m_switchNetDevice->GetBridgePort(outPort));
     if (bridgePort)
     {
-        m_tmFrameOnBridgePort.insert(outPort);
+        m_tmPorts->onBridgePort.insert(outPort);
     }
     Time txTime;
     bool sent = m_switchNetDevice->SendNs3Packet(ns_packet,
@@ -1140,7 +1043,7 @@ P4CoreV1model::TmTransmit(uint32_t outPort, uint8_t priority, std::unique_ptr<Tm
     // free the port now and account for the frame as dropped.
     if (!sent)
     {
-        m_tmFrameOnBridgePort.erase(outPort);
+        m_tmPorts->onBridgePort.erase(outPort);
         ScheduleTmNotifyTxDone(outPort, Time(0), TmTxOutcome::DROPPED);
     }
     else if (!bridgePort)
@@ -1161,16 +1064,6 @@ P4CoreV1model::ScheduleTmNotifyTxDone(uint32_t outPort, Time delay, TmTxOutcome 
     }
     m_pendingTxDone[outPort] =
         Simulator::Schedule(delay, &P4CoreV1model::TmNotifyTxDone, this, outPort, outcome);
-}
-
-void
-P4CoreV1model::ReleaseTmFrame(uint32_t port)
-{
-    if (m_tmFrameInBuffer.count(port) > 0 && PortCanTakePacket(port, TransmitterFree(port)))
-    {
-        m_tmFrameInBuffer.erase(port);
-        ScheduleTmNotifyTxDone(port, Time(0), TmTxOutcome::TRANSMITTED);
-    }
 }
 
 void

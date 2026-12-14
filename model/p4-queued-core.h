@@ -27,11 +27,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace ns3
 {
+
+enum class TmTxOutcome : uint8_t;
 
 /**
  * @brief Common base of the v1model and PSA cores with scheduled output queues.
@@ -86,6 +90,17 @@ class P4QueuedCore : public P4SwitchCore
      */
     bool HandleEgressPipeline(size_t workerId) override;
 
+    /**
+     * @brief Handle the end of link serialisation or a refused transmission.
+     *
+     * A bridge port sending directly for the Traffic Manager reports back to
+     * it. Otherwise free the port and let it serve its transfer buffer first,
+     * then the output queues.
+     *
+     * @param port the egress port whose transmission just completed
+     */
+    void PortTxComplete(uint32_t port);
+
     // === Queue configuration ===
     /// Set the capacity of one queue in packets.
     int SetEgressPriorityQueueDepth(size_t port, size_t priority, size_t depthPkts);
@@ -128,6 +143,14 @@ class P4QueuedCore : public P4SwitchCore
      */
     void EgressDone(uint32_t port);
 
+    /**
+     * @brief A frame has passed the egress pipeline: append it to the port's
+     * transfer buffer, send the oldest frame if the port is free, and let the
+     * port take its next packet if there is room (see
+     * P4SwitchCore::SetTransferBufferSize()).
+     */
+    void SendOrBuffer(uint32_t port, TransferFrame&& frame);
+
     uint64_t m_packetId{0};     ///< Packet ID used in the receive log
     uint64_t m_switchRate;      ///< Packet rate of the whole pipeline (pps), 0 = no limit
     size_t m_nbQueuesPerPort;   ///< Number of priority queues per port
@@ -137,6 +160,24 @@ class P4QueuedCore : public P4SwitchCore
     /// appears in log messages. Serialisation is timed by each port's channel.
     uint64_t m_linkRateBps{1000000000ULL};
 
+    /**
+     * @brief Ports on which the optional Traffic Manager awaits completion.
+     *
+     * The target marks a port before sending, as a bridge device can report
+     * completion during the send. Erase the mark before notifying the target
+     * so that each frame receives one completion.
+     */
+    struct TmPortState
+    {
+        std::unordered_set<uint32_t> onBridgePort; ///< Waiting for PortTxComplete()
+        std::unordered_set<uint32_t> inBuffer;     ///< Waiting for room in the transfer buffer
+        std::function<void(uint32_t, TmTxOutcome)> notify; ///< Schedule the target's completion
+    };
+
+    /// Installed at startup only by a target using the Traffic Manager.
+    std::unique_ptr<TmPortState> m_tmPorts;
+
+  private:
     // ---- Event-driven scheduler state ----
 
     /**
@@ -160,7 +201,28 @@ class P4QueuedCore : public P4SwitchCore
     /// Whether port \p port could send a frame now: it sends none, and its channel is free
     bool TransmitterFree(uint32_t port);
 
-  private:
+    /// Send the oldest frame of the port's transfer buffer; the port is busy until
+    /// the device calls PortTxComplete()
+    /// @return whether the device took the frame
+    bool TransmitNext(uint32_t port);
+
+    /**
+     * @brief Send the oldest frame of the port's transfer buffer if the port is
+     * free, then let the port take its next packet. PortTxComplete() schedules it
+     * in the same instant: the device calls PortTxComplete() from its end of
+     * transmission, and does not expect a new frame from there.
+     */
+    void TransmitFromBuffer(uint32_t port);
+
+    /**
+     * @brief With a transfer buffer: if the TM waits for \p port and the port can
+     * take its next packet (it is idle, or its buffer has room), notify the TM,
+     * which then hands the port its next frame. The TM counts its frame as
+     * transmitted then: the transfer buffer never drops. (A frame that the
+     * device refuses at once, in SendOrBuffer(), counts as dropped.)
+     */
+    void ReleaseTmFrame(uint32_t port);
+
     /**
      * @brief Run the architecture's egress pipeline after a successful dequeue.
      * @param outPort the egress port
