@@ -3,8 +3,8 @@
 # arguments, and prints a summary. Run it from anywhere after ./ns3 build; it
 # exits with 1 if anything fails. A suite or an example that is not built (such
 # as p4-mtp-helper without Unison's --enable-mtp, or p4-ipv4-animation without
-# netanim) is skipped; with --no-skip it fails, as in the CI's job with Unison,
-# which builds them all. The ones that need --enable-mpi (p4-mpi) are skipped in
+# netanim) is skipped; with --no-skip it fails, as in the CI's jobs with Unison,
+# which build them all. The ones that need --enable-mpi (p4-mpi) are skipped in
 # an ns-3 configured without it, also with --no-skip.
 #
 # The suites and the entries without arguments run with ./test.py. test.py

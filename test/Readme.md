@@ -21,7 +21,7 @@ No environment variable is needed, and suites can run in parallel.
 [Unison for ns-3](https://github.com/NASA-NJU/UNISON-for-ns-3) configured with
 `--enable-mtp`, `p4-mtp-helper` is built too: 25 suites, 401 test cases;
 `run-tests.sh` skips it in any other ns-3. `run-tests.sh --no-skip` fails on
-a suite or an example that is not built, as the CI's job with Unison does.
+a suite or an example that is not built, as the CI's jobs with Unison do.
 
 In an ns-3 configured with `--enable-mpi` and with OpenMPI (or another MPI)
 installed, `p4-mpi` is built too: 25 suites, 392 test cases (391 without

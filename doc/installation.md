@@ -2,8 +2,9 @@
 
 P4sim is an ns-3 module: it lives in `contrib/p4sim` of an ns-3 tree and needs
 BMv2 (its libraries, headers and runtime CLIs) and the P4 compiler p4c. It builds
-with ns-3.39 to ns-3.49 and is tested with ns-3.39 and ns-3.49 and BMv2 1.15.9, on
-Ubuntu 24.04 and 26.04.
+with ns-3.39 to ns-3.49 and has been tested with BMv2 1.15.9 on Ubuntu 24.04 and
+26.04. The [Docker workflow](docker.md#notes) tests ns-3.39, ns-3.49 with and
+without MPI, and Unison 3.39 and 3.46.1 with multithreading on Ubuntu 24.04.
 
 - [Quick installation](#quick-installation) with `install.sh` *(recommended)*
 - [Docker](docker.md): nothing is installed on the host
@@ -213,9 +214,9 @@ lists the examples, and [test/Readme.md](../test/Readme.md) the test suites.
 
 [Unison for ns-3](https://github.com/NASA-NJU/UNISON-for-ns-3) is a fork of ns-3
 whose multithreaded simulator runs a network in several threads. It is an option
-for simulations that need the speed; P4sim does not need it. P4sim is tested with
-Unison's releases `unison-3.39` and `unison-3.46.1`, which are ns-3.39 and
-ns-3.46.1 with Unison's changes; for the second, write `unison-3.46.1` in place of
+for simulations that need the speed. The CI tests P4sim with `--enable-mtp` on
+Unison's releases `unison-3.39` and `unison-3.46.1`, based on ns-3.39 and
+ns-3.46.1 respectively. For the second, write `unison-3.46.1` in place of
 `unison-3.39` below. BMv2 and p4c are installed as for ns-3 (steps 1 and 2 above,
 or `install.sh`); then:
 

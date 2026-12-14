@@ -29,6 +29,7 @@ docker run --rm p4sim:unison ./ns3 run "p4-multithread --threads=4"
 ```
 
 `NS3_MTP=yes` configures ns-3 with `--enable-mtp` and builds Unison's module `mtp`.
+For Unison 3.46.1, use `--build-arg NS3_VERSION=unison-3.46.1` in the same command.
 
 For [MPI](installation.md#several-processes-mpi), build with `NS3_MPI=yes`:
 
@@ -131,8 +132,9 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/work -w /work p4sim \
 - The GitHub workflow `.github/workflows/docker.yml` builds the image with
   `NS3_FILTER=p4sim` and runs `test/run-tests.sh` for every pull request that
   changes more than documentation (Markdown files, `doc/`, the licenses): with
-  ns-3.39, ns-3.49 with and without MPI, and Unison 3.39 with `NS3_MTP=yes`.
-  The MPI job requires both the `p4-mpi` suite and example to pass. Unison
-  requires every non-MPI suite and example (`run-tests.sh --no-skip`).
+  ns-3.39, ns-3.49 with and without MPI, and Unison 3.39 and 3.46.1 with
+  `NS3_MTP=yes`. The MPI job requires both the `p4-mpi` suite and example to
+  pass. Both Unison jobs require every non-MPI suite and example
+  (`run-tests.sh --no-skip`).
   Pushes to `main` and a weekly run keep the layers in the GitHub Actions cache,
   so a pull request usually compiles only P4sim.

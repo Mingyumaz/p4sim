@@ -1,11 +1,11 @@
-# Builds the Docker image of P4sim with the oldest and the newest ns-3 release
-# it supports, with the newest and MPI (NS3_MPI=yes), and with Unison for ns-3
-# and its multithreaded simulator, and runs all of its test suites and examples
-# in each (contrib/p4sim/test/run-tests.sh). With Unison, every suite and
-# example but those of MPI must be built (--no-skip): P4MtpHelper's suite and
-# p4-multithread run only there. With MPI, the job checks that the suite and
-# the example p4-mpi passed, as run-tests.sh skips them in an ns-3 without MPI.
-# The weekly run repeats the parallel comparisons 20 times with Unison and MPI.
+# Builds the Docker image of P4sim with ns-3.39, ns-3.49 with and without MPI,
+# and Unison 3.39 and 3.46.1 with the multithreaded simulator. Each job runs
+# contrib/p4sim/test/run-tests.sh for the suites and examples of its build.
+# Both Unison jobs require every non-MPI suite and example (--no-skip).
+# P4MtpHelper's suite and p4-multithread run only there. The MPI job checks
+# that the p4-mpi suite and example passed, as run-tests.sh skips them in an
+# ns-3 without MPI. The weekly run repeats the parallel comparisons 20 times
+# in both Unison jobs and the MPI job.
 #
 # The image builds only P4sim's tests and examples (NS3_FILTER=p4sim). Its layers
 # are kept in the GitHub Actions cache, one cache per configuration: pushes to main
@@ -61,6 +61,9 @@ jobs:
             version: ns-3.49
             mpi: 'yes'
           - ns3: unison-3.39
+            repo: https://github.com/NASA-NJU/UNISON-for-ns-3.git
+            mtp: 'yes'
+          - ns3: unison-3.46.1
             repo: https://github.com/NASA-NJU/UNISON-for-ns-3.git
             mtp: 'yes'
     name: test (${{ matrix.ns3 }})
