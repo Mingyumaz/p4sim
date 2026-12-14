@@ -1253,7 +1253,7 @@ P4ProgramCore::IsOutsideOwnEvents() const
 int
 P4ProgramCore::receive_(uint32_t port_num, const char* buffer, int len)
 {
-    NS_LOG_FUNCTION("Deprecated function, using ReceivePacket instead.");
+    NS_LOG_FUNCTION("Ignoring packet passed to BMv2's receive hook. P4sim has no BMv2 ports.");
     return 0;
 }
 
