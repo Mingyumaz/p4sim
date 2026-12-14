@@ -202,6 +202,7 @@ build_lib(
         model/p4-switch-core.cc
         model/p4-switch-core-thrift.cc
         model/p4-flow-table-loader.cc
+        model/p4-queued-core.cc
         model/p4-core-v1model.cc
         model/p4-core-v1model-thrift.cc
         model/p4-core-psa.cc
@@ -247,6 +248,7 @@ build_lib(
         model/eth-net-device.h
         model/p4-switch-core.h
         model/p4-flow-table-loader.h
+        model/p4-queued-core.h
         model/p4-core-v1model.h
         model/p4-core-psa.h
         model/p4-nic-pna.h

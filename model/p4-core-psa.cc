@@ -18,13 +18,9 @@
 
 #include "ns3/p4-core-psa.h"
 
-#include "ns3/data-rate.h"
 #include "ns3/p4-switch-net-device.h"
-#include "ns3/p4sim-ns3-compat.h"
 #include "ns3/psa-externs.h"
-#include "ns3/switched-ethernet-channel.h"
 #include "ns3/register-access-v1model.h"
-#include "ns3/simulator.h"
 
 NS_LOG_COMPONENT_DEFINE("P4CorePsa");
 
@@ -80,10 +76,7 @@ P4CorePsa::P4CorePsa(P4SwitchNetDevice* net_device,
                      size_t input_buffer_size,
                      size_t queue_buffer_size,
                      size_t nb_queues_per_port)
-    : P4SwitchCore(net_device, enable_swap),
-      m_packetId(0),
-      m_switchRate(packet_rate),
-      m_nbQueuesPerPort(nb_queues_per_port),
+    : P4QueuedCore(net_device, enable_swap, packet_rate, nb_queues_per_port),
       m_inputBufferSize(input_buffer_size),
       input_buffer(input_buffer_size),
       output_buffer(SSWITCH_VIRTUAL_QUEUE_NUM_PSA)
@@ -145,17 +138,7 @@ P4CorePsa::P4CorePsa(P4SwitchNetDevice* net_device,
 P4CorePsa::~P4CorePsa()
 {
     NS_LOG_FUNCTION(this << " Switch ID: " << m_p4SwitchId);
-    // BMv2 pushes a sentinel into each buffer to stop its worker threads. In
-    // ns-3 there are no such threads, and a push into a full queue would wait
-    // or retry forever. ~P4SwitchCore() cancels a pending ServeIngress().
-    // Cancel the pending per-port events, which also point to this core: a
-    // dequeue, and the end of a transmission that the device refused.
-    for (auto& kv : m_portTxState)
-    {
-        Simulator::Cancel(kv.second.pendingEvent);
-        Simulator::Cancel(kv.second.txCompleteEvent);
-        Simulator::Cancel(kv.second.bufferEvent);
-    }
+    CancelPortEvents();
 }
 
 void
@@ -168,105 +151,11 @@ P4CorePsa::start_and_return_()
     // No initial polling event is scheduled.
 }
 
-// ---------------------------------------------------------------------------
-// Event-driven scheduler
-// ---------------------------------------------------------------------------
-
 void
-P4CorePsa::ScheduleEgressIfNeeded(uint32_t port)
+P4CorePsa::ProcessEgress(size_t out_port,
+                         std::unique_ptr<bm::Packet>&& bm_packet,
+                         const P4DequeueInfo& info)
 {
-    NS_LOG_FUNCTION(this << port);
-
-    auto& pstate = m_portTxState[port];
-
-    // Port busy and transfer buffer full: PortTxComplete() will re-trigger when
-    // the link is free.
-    if (!PortCanTakePacket(port, TransmitterFree(port)))
-    {
-        NS_LOG_DEBUG("PSA port " << port << " busy – deferring");
-        return;
-    }
-
-    // Cancel any stale pending event and reschedule for the tightest time.
-    if (P4simIsPending(pstate.pendingEvent))
-    {
-        Simulator::Cancel(pstate.pendingEvent);
-        pstate.pendingEvent = EventId();
-    }
-
-    Time now = SimulationNow();
-    Time nextEligible = m_queueScheduler->GetNextDequeueTime(port);
-
-    if (nextEligible == Time::Max())
-    {
-        NS_LOG_DEBUG("PSA port " << port << ": queue empty, not scheduling dequeue");
-        return;
-    }
-
-    Time delay = (nextEligible > now) ? (nextEligible - now) : Time(0);
-
-    NS_LOG_DEBUG("PSA port " << port << ": scheduling dequeue in " << delay.GetNanoSeconds()
-                             << " ns");
-
-    pstate.pendingEvent =
-        Simulator::Schedule(delay, &P4CorePsa::EventDrivenEgressDequeue, this, port);
-}
-
-void
-P4CorePsa::QueuesChanged(uint32_t port)
-{
-    // A port without packets has no next one; others may have a pending
-    // dequeue at the time the scheduler gave before
-    if (m_queueScheduler->GetSize(port) > 0)
-    {
-        ScheduleEgressIfNeeded(port);
-    }
-}
-
-void
-P4CorePsa::EventDrivenEgressDequeue(uint32_t port)
-{
-    NS_LOG_FUNCTION(this << port);
-
-    auto& pstate = m_portTxState[port];
-    pstate.pendingEvent = EventId();
-
-    // A frame is still being serialised on this port and its transfer buffer
-    // is full. The device calls PortTxComplete() when it is done, which retries
-    // the dequeue.
-    if (!PortCanTakePacket(port, TransmitterFree(port)))
-    {
-        NS_LOG_DEBUG("PSA port " << port << " still busy – PortTxComplete will retry");
-        return;
-    }
-
-    // The queue scheduler picks the next packet of this port that may leave now
-    std::unique_ptr<bm::Packet> bm_packet;
-    size_t out_port = static_cast<size_t>(port);
-    P4DequeueInfo info; // its queue, the packets left there, the output fields
-
-    if (!m_queueScheduler->Dequeue(port, &bm_packet, &info))
-    {
-        NS_LOG_DEBUG("PSA port " << port << ": no eligible packet right now");
-        Time now = SimulationNow();
-        Time nextEligible = m_queueScheduler->GetNextDequeueTime(port);
-        if (nextEligible != Time::Max() && nextEligible > now)
-        {
-            pstate.pendingEvent = Simulator::Schedule(nextEligible - now,
-                                                      &P4CorePsa::EventDrivenEgressDequeue,
-                                                      this,
-                                                      port);
-        }
-        else if (nextEligible != Time::Max() && HasThreadClocks())
-        {
-            // Another system can lift a rate limit between Dequeue() and
-            // GetNextDequeueTime(). It cannot wake this port, so retry now.
-            pstate.pendingEvent =
-                Simulator::ScheduleNow(&P4CorePsa::EventDrivenEgressDequeue, this, port);
-        }
-        return;
-    }
-
     // ---- Run the PSA egress pipeline ----
     NS_LOG_FUNCTION("PSA egress processing for dequeued packet");
     bm::PHV* phv = bm_packet->get_phv();
@@ -376,117 +265,10 @@ P4CorePsa::EventDrivenEgressDequeue(uint32_t port)
     SendOrBuffer(static_cast<uint32_t>(out_port), TransferFrame{ns_packet, protocol, addr_index});
 }
 
-bool
-P4CorePsa::TransmitterFree(uint32_t port)
-{
-    if (m_portTxState[port].busy)
-    {
-        return false;
-    }
-    Ptr<SwitchedEthernetChannel> ch = m_switchNetDevice->GetPortChannel(port);
-    return !(ch && ch->IsBusy(m_switchNetDevice->GetPortDeviceId(port)));
-}
-
-void
-P4CorePsa::SendOrBuffer(uint32_t port, TransferFrame&& frame)
-{
-    m_transferBuffers[port].push_back(std::move(frame));
-    if (TransmitterFree(port))
-    {
-        TransmitNext(port);
-    }
-    // With a transfer buffer, the port can take its next packet while it sends
-    ScheduleEgressIfNeeded(port);
-}
-
-void
-P4CorePsa::TransmitNext(uint32_t port)
-{
-    std::deque<TransferFrame>& buffer = m_transferBuffers[port];
-    TransferFrame frame = std::move(buffer.front());
-    buffer.pop_front();
-    CheckPendingSwap(); // the last buffered frame may leave the switch now
-
-    auto& pstate = m_portTxState[port];
-    pstate.busy = true;
-    if (!m_switchNetDevice->SendNs3Packet(frame.packet,
-                                          static_cast<int>(port),
-                                          frame.protocol,
-                                          GetDestination(frame.addressIndex)))
-    {
-        // Dropped by the device: nothing is on the wire, free the port.
-        pstate.txCompleteEvent = Simulator::ScheduleNow(&P4CorePsa::PortTxComplete, this, port);
-    }
-}
-
-void
-P4CorePsa::TransmitFromBuffer(uint32_t port)
-{
-    m_portTxState[port].bufferEvent = EventId();
-    if (GetTransferBufferLength(port) > 0 && TransmitterFree(port))
-    {
-        TransmitNext(port);
-    }
-    // The transfer buffer has room again
-    ScheduleEgressIfNeeded(port);
-}
-
-void
-P4CorePsa::EgressDone(uint32_t port)
-{
-    CheckPendingSwap(); // the egress dropped the packet, or it left for ingress
-    NoteEgressDrop(port);
-    if (m_queueScheduler->GetSize(port) > 0)
-    {
-        ScheduleEgressIfNeeded(port);
-    }
-}
-
-void
-P4CorePsa::PortTxComplete(uint32_t port)
-{
-    NS_LOG_FUNCTION(this << port);
-    CheckPendingSwap(); // a frame left the port, or the device refused it
-    auto& pstate = m_portTxState[port];
-    pstate.busy = false;
-
-    if (GetTransferBufferLength(port) > 0)
-    {
-        // The next frame waits in the transfer buffer: send it in this instant,
-        // after the device has finished its end of transmission
-        if (!P4simIsPending(pstate.bufferEvent))
-        {
-            pstate.bufferEvent = Simulator::ScheduleNow(&P4CorePsa::TransmitFromBuffer, this, port);
-        }
-    }
-    else if (m_queueScheduler->GetSize(port) > 0)
-    {
-        NS_LOG_DEBUG("PSA port " << port << ": PortTxComplete – more packets queued");
-        ScheduleEgressIfNeeded(port);
-    }
-    else
-    {
-        NS_LOG_DEBUG("PSA port " << port << ": PortTxComplete – queue empty, port idle");
-    }
-}
-
-void
-P4CorePsa::swap_notify_()
-{
-    NS_LOG_FUNCTION("p4_switch has been notified of a config swap");
-    CheckQueueingMetadata();
-}
-
-void
-P4CorePsa::ProgramSwapped()
-{
-    m_program.found = false; // the new program has other objects and another PHV
-}
-
 const P4CorePsa::ProgramObjects&
 P4CorePsa::Program(bm::PHV* phv)
 {
-    if (m_program.found)
+    if (m_programFound)
     {
         // Every PHV until the next swap is the program's (ProgramSwapped())
         NS_ASSERT_MSG(phv->num_headers() == m_program.headers,
@@ -544,19 +326,12 @@ P4CorePsa::Program(bm::PHV* phv)
     {
         p.outputFields.push_back(name.empty() ? PhvField{} : Required(FindField(phv, name), name));
     }
-    p.found = true;
     p.headers = phv->num_headers();
     m_program = std::move(p);
+    m_programFound = true;
     NS_LOG_INFO("PSA switch ID " << m_p4SwitchId
                                  << ": found the fields and objects of the program");
     return m_program;
-}
-
-void
-P4CorePsa::reset_target_state_()
-{
-    NS_LOG_DEBUG("Resetting simple_switch target-specific state");
-    get_component<bm::McSimplePreLAG>()->reset_state();
 }
 
 int
@@ -858,23 +633,6 @@ P4CorePsa::HandleIngressPipeline()
     Enqueue(egress_port, std::move(bm_packet));
 }
 
-bool
-P4CorePsa::HandleEgressPipeline(size_t worker_id)
-{
-    NS_LOG_FUNCTION("PSA HandleEgressPipeline (delegates to event-driven dequeue)");
-
-    bool any_queued = false;
-    for (int i = 0; i < SSWITCH_VIRTUAL_QUEUE_NUM_PSA; i++)
-    {
-        if (m_queueScheduler->GetSize(i) > 0)
-        {
-            any_queued = true;
-            ScheduleEgressIfNeeded(static_cast<uint32_t>(i));
-        }
-    }
-    return any_queued;
-}
-
 void
 P4CorePsa::MultiCastPacket(bm::Packet* packet,
                            unsigned int mgid,
@@ -906,97 +664,9 @@ P4CorePsa::MultiCastPacket(bm::Packet* packet,
 }
 
 void
-P4CorePsa::CalculateScheduleTime()
-{
-    // SwitchRate limits the whole pipeline (see StartIngress()); 0 = no limit.
-    // The egress queues have no rate limit unless SetEgressQueueRate() and the
-    // like set one, as in BMv2.
-    SetPipelineRate(m_switchRate);
-
-    // Try to obtain the physical link rate from port 0 so that
-    // the event-driven scheduler can model per-packet transmission delay
-    // accurately.  Fall back to 1 Gbps if no port is attached yet.
-    if (m_switchNetDevice && m_switchNetDevice->GetNPorts() > 0)
-    {
-        uint64_t rate = m_switchNetDevice->GetPortDataRate(0).GetBitRate();
-        if (rate > 0)
-        {
-            m_linkRateBps = rate;
-            NS_LOG_INFO("PSA Switch ID "
-                        << m_p4SwitchId << ": link rate from port 0 = " << m_linkRateBps << " bps");
-        }
-        else
-        {
-            NS_LOG_DEBUG("PSA Switch ID " << m_p4SwitchId
-                                          << ": no data rate on port 0; using default 1 Gbps");
-        }
-    }
-
-    NS_LOG_DEBUG("Switch ID: " << m_p4SwitchId << " SwitchRate = " << m_switchRate
-                               << " pps (0 = no limit), link rate = " << m_linkRateBps << " bps");
-}
-
-// The queue commands take the queue, as in a psa_switch with priority queues:
-// priority p of the program is queue nbQueues - 1 - p (EnqueueNow())
-
-int
-P4CorePsa::SetEgressPriorityQueueDepth(size_t port, size_t priority, const size_t depth_pkts)
-{
-    return m_queueScheduler->SetCapacity(port, priority, depth_pkts);
-}
-
-int
-P4CorePsa::SetEgressQueueDepth(size_t port, const size_t depth_pkts)
-{
-    return m_queueScheduler->SetPortCapacity(port, depth_pkts);
-}
-
-int
-P4CorePsa::SetAllEgressQueueDepths(const size_t depth_pkts)
-{
-    return m_queueScheduler->SetAllCapacities(depth_pkts);
-}
-
-int
-P4CorePsa::SetEgressPriorityQueueRate(size_t port, size_t priority, const uint64_t rate_pps)
-{
-    return m_queueScheduler->SetRate(port, priority, rate_pps);
-}
-
-int
-P4CorePsa::SetEgressQueueRate(size_t port, const uint64_t rate_pps)
-{
-    return m_queueScheduler->SetPortRate(port, rate_pps);
-}
-
-int
-P4CorePsa::SetAllEgressQueueRates(const uint64_t rate_pps)
-{
-    return m_queueScheduler->SetAllRates(rate_pps);
-}
-
-size_t
-P4CorePsa::GetNQueuesPerPort() const
-{
-    return m_nbQueuesPerPort;
-}
-
-void
 P4CorePsa::SetClassOfServiceQueues(bool enable)
 {
     m_classOfServiceQueues = enable;
-}
-
-size_t
-P4CorePsa::GetEgressPriorityQueueDepth(size_t port, size_t priority) const
-{
-    return m_queueScheduler->GetCapacity(port, priority);
-}
-
-uint64_t
-P4CorePsa::GetEgressPriorityQueueRate(size_t port, size_t priority) const
-{
-    return m_queueScheduler->GetRate(port, priority);
 }
 
 } // namespace ns3

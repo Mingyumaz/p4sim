@@ -42,7 +42,7 @@ P4SwitchNetDevice::SendNs3Packet(port) → TransmitOn(port)    [channel: Transmi
         ... one serialisation time ...
 P4SwitchNetDevice::PortTransmitEnd(port)                     [channel: TransmitEnd]
     → port-TX-done callback
-    → P4CoreV1model::PortTxComplete(port)
+    → P4QueuedCore::PortTxComplete(port)
     → ScheduleEgressIfNeeded(port)
 ```
 
@@ -64,7 +64,8 @@ leave (`GetNextDequeueTime(port)` of the queue scheduler), and schedules
 1. Returns if the port can take no packet; `PortTxComplete()` will retry.
 2. Takes one packet that may leave now (`Dequeue(port)`). If there is none, it
    reschedules itself at the next eligible time.
-3. Runs the egress pipeline (MAU, deparser, clone, recirculate).
+3. Calls the target's `ProcessEgress()` to run the egress pipeline (MAU,
+   deparser, clone, recirculate).
 4. `SendOrBuffer()`: appends the frame to the port's transfer buffer and, if the
    port is free, marks it busy and sends the oldest frame with `SendNs3Packet()`;
    then asks for the next packet, which the port takes if its buffer has room.
@@ -76,7 +77,7 @@ from its end of transmission and does not expect a new frame from there).
 Otherwise it calls `ScheduleEgressIfNeeded(port)` if the port's queues are not
 empty.
 
-The state of a port:
+`P4QueuedCore` tracks the following state for each port.
 
 ```cpp
 struct PortTxState {
@@ -137,8 +138,9 @@ the port is free, and the same port-TX-done callback calls `PortTxComplete(port)
 
 | File | Role |
 |------|------|
-| `model/p4-core-v1model.cc` / `.h` | Scheduler and port state of v1model |
-| `model/p4-core-psa.cc` / `.h` | The same for PSA |
+| `model/p4-queued-core.cc` / `.h` | Shared dequeue events, port state and transmission for v1model and PSA |
+| `model/p4-core-v1model.cc` / `.h` | v1model egress pipeline and optional traffic manager integration |
+| `model/p4-core-psa.cc` / `.h` | PSA egress pipeline |
 | `model/p4-nic-pna.cc` / `.h` | PNA: `ScheduleTxIfNeeded()`, `PortTxComplete()` |
 | `model/p4-switch-net-device.cc` / `.h` | `TransmitOn()`, `PortTransmitEnd()`, `SetPortTxDoneCallback()` |
 | `model/p4-switch-core.cc` / `.h` | `SetQueueScheduler()`, and the scheduler's input and output fields |

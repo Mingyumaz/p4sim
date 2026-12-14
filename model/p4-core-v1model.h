@@ -23,15 +23,13 @@
 
 #include "ns3/p4-queue-scheduler.h"
 #include "ns3/p4-queue.h"
-#include "ns3/p4-switch-core.h"
+#include "ns3/p4-queued-core.h"
 #include "ns3/p4-traffic-manager.h"
-#include "ns3/switched-ethernet-channel.h"
 
 #include <bm/bm_sim/counters.h>
 #include <bm/bm_sim/phv.h>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #define SSWITCH_VIRTUAL_QUEUE_NUM_V1MODEL 8
@@ -45,7 +43,7 @@
 namespace ns3
 {
 
-class P4CoreV1model : public P4SwitchCore
+class P4CoreV1model : public P4QueuedCore
 {
   public:
     // === Constructor & Destructor ===
@@ -77,21 +75,10 @@ class P4CoreV1model : public P4SwitchCore
                       int inPort,
                       uint16_t protocol,
                       const Address& destination) override;
-    void swap_notify_() override;
-    void ProgramSwapped() override;
-    void QueuesChanged(uint32_t port) override;
     void start_and_return_() override;
-    void reset_target_state_() override;
     void HandleIngressPipeline() override;
     size_t GetNInputPackets() const override;
     void EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet) override;
-    bool HandleEgressPipeline(size_t workerId) override;
-
-    // === Scheduling ===
-    void CalculateScheduleTime();
-    void EventDrivenEgressDequeue(uint32_t port);
-    void ScheduleEgressIfNeeded(uint32_t port);
-    void PortTxComplete(uint32_t port);
 
     // === Optional VOQ + fabric Traffic Manager (opt-in, default OFF) ===
     //
@@ -122,21 +109,6 @@ class P4CoreV1model : public P4SwitchCore
                        PktInstanceTypeV1model copyType,
                        int fieldListId);
 
-    // === Queue configuration ===
-    int SetEgressPriorityQueueDepth(size_t port, size_t priority, size_t depthPkts);
-    int SetEgressQueueDepth(size_t port, size_t depthPkts);
-    int SetAllEgressQueueDepths(size_t depthPkts);
-    int SetEgressPriorityQueueRate(size_t port, size_t priority, uint64_t ratePps);
-    int SetEgressQueueRate(size_t port, uint64_t ratePps);
-    int SetAllEgressQueueRates(uint64_t ratePps);
-
-    /// @brief The number of priority queues per port
-    size_t GetNQueuesPerPort() const;
-    /// @brief The capacity of an egress queue in packets (set_queue_depth)
-    size_t GetEgressPriorityQueueDepth(size_t port, size_t priority) const;
-    /// @brief The rate of an egress queue in packets per second, 0 = no limit (set_queue_rate)
-    uint64_t GetEgressPriorityQueueRate(size_t port, size_t priority) const;
-
   protected:
     /**
      * @brief Add the "simple_switch" Thrift service, which simple_switch_CLI uses
@@ -146,13 +118,9 @@ class P4CoreV1model : public P4SwitchCore
     void AddThriftServices() override;
 
   private:
-    uint64_t m_packetId;
-    uint64_t m_switchRate;
-
     Time m_timeInterval;       ///< Statistics logging interval
     double m_virtualQueueRate; ///< Per-queue rate (pps)
 
-    size_t m_nbQueuesPerPort;
     uint64_t m_startTimestamp; ///< Simulation start timestamp
 
     std::unique_ptr<InputBuffer> input_buffer;
@@ -165,7 +133,6 @@ class P4CoreV1model : public P4SwitchCore
      */
     struct ProgramObjects
     {
-        bool found{false};                  ///< found for the loaded program
         size_t headers{0};                  ///< the headers of the program's PHV (a check)
         bm::Parser* parser{nullptr};        ///< "parser"
         bm::Pipeline* ingress{nullptr};     ///< "ingress"
@@ -208,61 +175,9 @@ class P4CoreV1model : public P4SwitchCore
      */
     bool AdmitToIngress(InputBuffer::PacketType type, std::unique_ptr<bm::Packet>&& packet);
 
-    // ---- Event-driven scheduler state ----
-
-    /**
-     * @brief Per-port transmission state.
-     *
-     * busy is set when a packet has been handed to the NetDevice and cleared
-     * when the device reports the end of serialisation via PortTxComplete().
-     * pendingEvent allows cancellation of a stale dequeue timer;
-     * txCompleteEvent is the PortTxComplete() scheduled for a frame that the
-     * device refused; bufferEvent is the TransmitFromBuffer() that PortTxComplete()
-     * schedules; both are cancelled with the core.
-     */
-    struct PortTxState
-    {
-        bool busy{false};
-        EventId pendingEvent{};
-        EventId txCompleteEvent{};
-        EventId bufferEvent{};
-    };
-
-    std::unordered_map<uint32_t, PortTxState> m_portTxState;
-
-    /// Whether port \p port could send a frame now: it sends none, and its channel is free
-    bool TransmitterFree(uint32_t port);
-
-    /**
-     * @brief A frame has passed the egress pipeline: append it to the port's
-     * transfer buffer, send the oldest frame if the port is free, and let the
-     * port take its next packet if there is room (see
-     * P4SwitchCore::SetTransferBufferSize()).
-     */
-    void SendOrBuffer(uint32_t port, TransferFrame&& frame);
-
-    /// Send the oldest frame of the port's transfer buffer; the port is busy until
-    /// the device calls PortTxComplete()
-    /// @return whether the device took the frame
-    bool TransmitNext(uint32_t port);
-
-    /**
-     * @brief Send the oldest frame of the port's transfer buffer if the port is
-     * free, then let the port take its next packet. PortTxComplete() schedules it
-     * in the same instant: the device calls PortTxComplete() from its end of
-     * transmission, and does not expect a new frame from there.
-     */
-    void TransmitFromBuffer(uint32_t port);
-
-    /**
-     * @brief The egress pipeline dropped or recirculated a packet of \p port:
-     * nothing goes to the port, which may take its next packet.
-     */
-    void EgressDone(uint32_t port);
-
-    /// Link rate of port 0, read at startup: seeds the Traffic Manager's PortRate and
-    /// appears in log messages. Serialisation is timed by each port's channel.
-    uint64_t m_linkRateBps{1000000000ULL};
+    void ProcessEgress(size_t outPort,
+                       std::unique_ptr<bm::Packet>&& packet,
+                       const P4DequeueInfo& info) override;
 
     // ---- VOQ + fabric Traffic Manager (opt-in) ----
 
@@ -305,24 +220,6 @@ class P4CoreV1model : public P4SwitchCore
     /// is in flight per port in completion-driven egress, so at most one entry
     /// per port.  Cancelled in the destructor before m_trafficManager->Dispose().
     std::unordered_map<uint32_t, EventId> m_pendingTxDone;
-
-    /// Bridge ports that are sending a frame of the TM: their device reports
-    /// the end through PortTxComplete(), which then notifies the TM
-    std::unordered_set<uint32_t> m_tmFrameOnBridgePort;
-
-    /// Ports with a transfer buffer whose last frame of the TM went into the
-    /// buffer, and the TM waits until the port can take its next packet
-    /// (ReleaseTmFrame())
-    std::unordered_set<uint32_t> m_tmFrameInBuffer;
-
-    /**
-     * @brief With a transfer buffer: if the TM waits for \p port and the port can
-     * take its next packet (it is idle, or its buffer has room), notify the TM,
-     * which then hands the port its next frame. The TM counts its frame as
-     * transmitted then: the transfer buffer never drops. (A frame that the
-     * device refuses at once, in SendOrBuffer(), counts as dropped.)
-     */
-    void ReleaseTmFrame(uint32_t port);
 }; // class P4CoreV1model
 
 } // namespace ns3

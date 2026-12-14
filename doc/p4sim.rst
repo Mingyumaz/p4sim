@@ -167,8 +167,9 @@ one a warning.
 
 The main classes are:
 
-* **Model** -- ``P4SwitchNetDevice``; ``P4SwitchCore`` and the cores
-  ``P4CoreV1model``, ``P4CorePsa``, ``P4PnaNic`` and ``P4CorePipeline``;
+* **Model** -- ``P4SwitchNetDevice``; ``P4SwitchCore`` and its subclasses
+  ``P4QueuedCore`` (the base of ``P4CoreV1model`` and ``P4CorePsa``),
+  ``P4PnaNic`` and ``P4CorePipeline``;
   ``SwitchedEthernetChannel`` and ``SwitchedEthernetHostDevice``;
   ``CustomP2PNetDevice``, ``P4P2PChannel`` and ``P4BridgeChannel``;
   ``LinkFraming``; ``CustomHeader``; ``P4Controller`` and ``P4RuntimeApi``;

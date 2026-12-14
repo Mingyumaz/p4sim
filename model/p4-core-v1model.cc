@@ -25,11 +25,9 @@
 #include "ns3/boolean.h"
 #include "ns3/data-rate.h"
 #include "ns3/p4-switch-net-device.h"
-#include "ns3/p4sim-ns3-compat.h"
 #include "ns3/primitives-v1model.h"
 #include "ns3/register-access-v1model.h"
 #include "ns3/simulator.h"
-#include "ns3/switched-ethernet-channel.h"
 #include "ns3/uinteger.h"
 
 #include <cstdint>
@@ -111,10 +109,7 @@ P4CoreV1model::P4CoreV1model(P4SwitchNetDevice* net_device,
                              size_t input_buffer_size_high,
                              size_t queue_buffer_size,
                              size_t nb_queues_per_port)
-    : P4SwitchCore(net_device, enable_swap),
-      m_packetId(0),
-      m_switchRate(packet_rate),
-      m_nbQueuesPerPort(nb_queues_per_port),
+    : P4QueuedCore(net_device, enable_swap, packet_rate, nb_queues_per_port),
       // InputBuffer takes the capacity of the resubmit/recirculate queue first,
       // then that of the queue for normal packets
       input_buffer(std::make_unique<InputBuffer>(input_buffer_size_high, input_buffer_size_low))
@@ -165,17 +160,7 @@ P4CoreV1model::~P4CoreV1model()
         m_trafficManager = nullptr;
     }
 
-    // BMv2 pushes a sentinel into each buffer to stop its worker threads. In
-    // ns-3 there are no such threads, and a push into a full queue would wait
-    // or retry forever. ~P4SwitchCore() cancels a pending ServeIngress().
-    // Cancel the pending per-port events, which also point to this core: a
-    // dequeue, and the end of a transmission that the device refused.
-    for (auto& kv : m_portTxState)
-    {
-        Simulator::Cancel(kv.second.pendingEvent);
-        Simulator::Cancel(kv.second.txCompleteEvent);
-        Simulator::Cancel(kv.second.bufferEvent);
-    }
+    CancelPortEvents();
 
     NS_LOG_INFO("P4CoreV1model destroyed successfully.");
 }
@@ -210,6 +195,13 @@ P4CoreV1model::start_and_return_()
         else
         {
             m_trafficManager = CreateObject<P4TrafficManager>();
+            if (!m_tmPorts)
+            {
+                m_tmPorts = std::make_unique<TmPortState>();
+                m_tmPorts->notify = [this](uint32_t port, TmTxOutcome outcome) {
+                    ScheduleTmNotifyTxDone(port, Time(0), outcome);
+                };
+            }
             m_trafficManager->SetAttribute("EventDriven", BooleanValue(true));
             // Completion-driven egress: the TM selects the next frame, but the
             // channel/PHY decides when it has finished serialising and signals
@@ -232,136 +224,10 @@ P4CoreV1model::start_and_return_()
 }
 
 void
-P4CoreV1model::swap_notify_()
+P4CoreV1model::ProcessEgress(size_t out_port,
+                             std::unique_ptr<bm::Packet>&& bm_packet,
+                             const P4DequeueInfo& info)
 {
-    NS_LOG_FUNCTION("p4_switch has been notified of a config swap");
-    CheckQueueingMetadata();
-}
-
-void
-P4CoreV1model::ProgramSwapped()
-{
-    m_program.found = false; // the new program has other objects and another PHV
-}
-
-void
-P4CoreV1model::reset_target_state_()
-{
-    NS_LOG_DEBUG("Resetting simple_switch target-specific state");
-    get_component<bm::McSimplePreLAG>()->reset_state();
-}
-
-// ---------------------------------------------------------------------------
-// Event-driven scheduler implementation
-// ---------------------------------------------------------------------------
-
-void
-P4CoreV1model::ScheduleEgressIfNeeded(uint32_t port)
-{
-    NS_LOG_FUNCTION(this << port);
-
-    auto& pstate = m_portTxState[port];
-
-    // If the port can take no packet (it is sending and its transfer buffer is
-    // full), do nothing: PortTxComplete() calls this again when the link is free.
-    if (!PortCanTakePacket(port, TransmitterFree(port)))
-    {
-        NS_LOG_DEBUG("Port " << port << " busy (awaiting PhyTxEnd) – deferring to PortTxComplete");
-        return;
-    }
-
-    // If a dequeue event is already pending for this port, cancel it and
-    // reschedule so we always use the tightest eligible time.
-    if (P4simIsPending(pstate.pendingEvent))
-    {
-        NS_LOG_DEBUG("Port " << port
-                             << ": cancelling stale pending dequeue event and rescheduling");
-        Simulator::Cancel(pstate.pendingEvent);
-        pstate.pendingEvent = EventId();
-    }
-
-    // Ask the queue what the earliest eligible dequeue time is.
-    // get_next_tp_all_ports() returns Time(0) if a packet is already eligible,
-    // a future Time if all packets are rate-limited, or Time::Max() if all
-    // queues are empty.
-    Time now = SimulationNow();
-    Time nextEligible = m_queueScheduler->GetNextDequeueTime(port);
-
-    if (nextEligible == Time::Max())
-    {
-        // Port queue is empty; nothing to schedule.
-        NS_LOG_DEBUG("Port " << port << ": queue empty, not scheduling dequeue");
-        return;
-    }
-
-    Time delay = (nextEligible > now) ? (nextEligible - now) : Time(0);
-
-    NS_LOG_DEBUG("Port " << port << ": scheduling EventDrivenEgressDequeue in "
-                         << delay.GetNanoSeconds() << " ns (at " << (now + delay).GetNanoSeconds()
-                         << " ns)");
-
-    pstate.pendingEvent =
-        Simulator::Schedule(delay, &P4CoreV1model::EventDrivenEgressDequeue, this, port);
-}
-
-void
-P4CoreV1model::QueuesChanged(uint32_t port)
-{
-    // A port without packets has no next one; others may have a pending
-    // dequeue at the time the scheduler gave before
-    if (m_queueScheduler->GetSize(port) > 0)
-    {
-        ScheduleEgressIfNeeded(port);
-    }
-}
-
-void
-P4CoreV1model::EventDrivenEgressDequeue(uint32_t port)
-{
-    NS_LOG_FUNCTION(this << port);
-
-    auto& pstate = m_portTxState[port];
-    // Clear the pending event handle – we are now executing it.
-    pstate.pendingEvent = EventId();
-
-    if (!PortCanTakePacket(port, TransmitterFree(port)))
-    {
-        // A frame is still being serialised on this port and its transfer
-        // buffer is full. The device calls PortTxComplete() when it is done,
-        // which retries the dequeue.
-        NS_LOG_DEBUG("Port " << port << " still busy – PortTxComplete will retry");
-        return;
-    }
-
-    // The queue scheduler picks the next packet of this port that may leave now
-    std::unique_ptr<bm::Packet> bm_packet;
-    size_t out_port = static_cast<size_t>(port);
-    P4DequeueInfo info; // its queue, the packets left there, the output fields
-
-    if (!m_queueScheduler->Dequeue(port, &bm_packet, &info))
-    {
-        NS_LOG_DEBUG("Port " << port << ": no eligible packet right now (rate-limited)");
-        // Reschedule at the exact moment this port's next packet becomes eligible.
-        Time now = SimulationNow();
-        Time nextEligible = m_queueScheduler->GetNextDequeueTime(port);
-        if (nextEligible != Time::Max() && nextEligible > now)
-        {
-            Time delay = nextEligible - now;
-            NS_LOG_DEBUG("Port " << port << ": rescheduling dequeue in " << delay.GetNanoSeconds()
-                                 << " ns");
-            pstate.pendingEvent =
-                Simulator::Schedule(delay, &P4CoreV1model::EventDrivenEgressDequeue, this, port);
-        }
-        else if (nextEligible != Time::Max() && HasThreadClocks())
-        {
-            // Another system can lift a rate limit between Dequeue() and
-            // GetNextDequeueTime(). It cannot wake this port, so retry now.
-            pstate.pendingEvent =
-                Simulator::ScheduleNow(&P4CoreV1model::EventDrivenEgressDequeue, this, port);
-        }
-        return;
-    }
-
     // ---- Run the egress pipeline on the dequeued packet ----
     NS_LOG_FUNCTION("Egress processing for the packet (event-driven)");
     bm::PHV* phv = bm_packet->get_phv();
@@ -497,130 +363,6 @@ P4CoreV1model::EventDrivenEgressDequeue(uint32_t port)
                                                               << " bytes, Port: " << out_port);
 
     SendOrBuffer(static_cast<uint32_t>(out_port), TransferFrame{ns_packet, protocol, addr_index});
-}
-
-bool
-P4CoreV1model::TransmitterFree(uint32_t port)
-{
-    if (m_portTxState[port].busy)
-    {
-        return false;
-    }
-    Ptr<SwitchedEthernetChannel> ch = m_switchNetDevice->GetPortChannel(port);
-    return !(ch && ch->IsBusy(m_switchNetDevice->GetPortDeviceId(port)));
-}
-
-void
-P4CoreV1model::SendOrBuffer(uint32_t port, TransferFrame&& frame)
-{
-    std::deque<TransferFrame>& buffer = m_transferBuffers[port];
-    buffer.push_back(std::move(frame));
-    if (TransmitterFree(port))
-    {
-        const bool alone = buffer.size() == 1; // the frame itself leaves now
-        if (!TransmitNext(port) && alone && m_tmFrameInBuffer.erase(port) > 0)
-        {
-            // The device refused the TM's frame at once: the TM counts it as
-            // dropped, as without a transfer buffer
-            ScheduleTmNotifyTxDone(port, Time(0), TmTxOutcome::DROPPED);
-        }
-    }
-    // With a transfer buffer, the port can take its next packet while it sends
-    ScheduleEgressIfNeeded(port);
-    ReleaseTmFrame(port);
-}
-
-bool
-P4CoreV1model::TransmitNext(uint32_t port)
-{
-    std::deque<TransferFrame>& buffer = m_transferBuffers[port];
-    TransferFrame frame = std::move(buffer.front());
-    buffer.pop_front();
-    CheckPendingSwap(); // the last buffered frame may leave the switch now
-
-    // Mark the port busy so that any re-entrant Enqueue() correctly sees it as
-    // occupied, then transmit. The device calls PortTxComplete() once the
-    // channel has serialised the frame.
-    auto& pstate = m_portTxState[port];
-    pstate.busy = true;
-    if (!m_switchNetDevice->SendNs3Packet(frame.packet,
-                                          static_cast<int>(port),
-                                          frame.protocol,
-                                          GetDestination(frame.addressIndex)))
-    {
-        // Dropped by the device: nothing is on the wire, free the port.
-        pstate.txCompleteEvent = Simulator::ScheduleNow(&P4CoreV1model::PortTxComplete, this, port);
-        return false;
-    }
-    return true;
-}
-
-void
-P4CoreV1model::TransmitFromBuffer(uint32_t port)
-{
-    m_portTxState[port].bufferEvent = EventId();
-    if (GetTransferBufferLength(port) > 0 && TransmitterFree(port))
-    {
-        TransmitNext(port);
-    }
-    // The transfer buffer has room again
-    ScheduleEgressIfNeeded(port);
-    ReleaseTmFrame(port);
-}
-
-void
-P4CoreV1model::EgressDone(uint32_t port)
-{
-    CheckPendingSwap(); // the egress dropped the packet, or it left for ingress
-    NoteEgressDrop(port);
-    if (m_queueScheduler->GetSize(port) > 0)
-    {
-        ScheduleEgressIfNeeded(port);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// PortTxComplete — wire is free, service the next packet
-// ---------------------------------------------------------------------------
-
-void
-P4CoreV1model::PortTxComplete(uint32_t port)
-{
-    NS_LOG_FUNCTION(this << port);
-    if (m_tmFrameOnBridgePort.erase(port) > 0)
-    {
-        // The bridge port has sent the TM's frame (see TmTransmit()). Notify the
-        // TM in an event of its own: the device calls this from its end of
-        // transmission, and the TM sends the port's next frame at once.
-        ScheduleTmNotifyTxDone(port, Time(0), TmTxOutcome::TRANSMITTED);
-        return;
-    }
-    CheckPendingSwap(); // a frame left the port, or the device refused it
-
-    auto& pstate = m_portTxState[port];
-    pstate.busy = false;
-
-    if (GetTransferBufferLength(port) > 0)
-    {
-        // The next frame waits in the transfer buffer: send it in this instant,
-        // after the device has finished its end of transmission
-        if (!P4simIsPending(pstate.bufferEvent))
-        {
-            pstate.bufferEvent =
-                Simulator::ScheduleNow(&P4CoreV1model::TransmitFromBuffer, this, port);
-        }
-    }
-    else if (m_queueScheduler->GetSize(port) > 0)
-    {
-        NS_LOG_DEBUG("Port " << port
-                             << ": PortTxComplete – queued packets remain in the output queues,"
-                                " scheduling next dequeue");
-        ScheduleEgressIfNeeded(port);
-    }
-    else
-    {
-        NS_LOG_DEBUG("Port " << port << ": PortTxComplete – all queues empty, port idle");
-    }
 }
 
 int
@@ -941,54 +683,6 @@ P4CoreV1model::EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& pa
     ScheduleEgressIfNeeded(egress_port);
 }
 
-bool
-P4CoreV1model::HandleEgressPipeline(size_t workerId)
-{
-    NS_LOG_FUNCTION("HandleEgressPipeline (event-driven, per-port)");
-
-    bool any_queued = false;
-    for (int i = 0; i < SSWITCH_VIRTUAL_QUEUE_NUM_V1MODEL; i++)
-    {
-        if (m_queueScheduler->GetSize(i) > 0)
-        {
-            any_queued = true;
-            ScheduleEgressIfNeeded(static_cast<uint32_t>(i));
-        }
-    }
-    return any_queued;
-}
-
-void
-P4CoreV1model::CalculateScheduleTime()
-{
-    // SwitchRate limits the whole pipeline (see StartIngress()); 0 = no limit.
-    // The egress queues have no rate limit unless SetEgressQueueRate() and the
-    // like set one, as in BMv2.
-    SetPipelineRate(m_switchRate);
-
-    // Try to obtain the physical link rate from port 0 so that
-    // the event-driven scheduler can model per-packet transmission delay
-    // accurately.  Fall back to 1 Gbps if no port is attached yet.
-    if (m_switchNetDevice && m_switchNetDevice->GetNPorts() > 0)
-    {
-        uint64_t rate = m_switchNetDevice->GetPortDataRate(0).GetBitRate();
-        if (rate > 0)
-        {
-            m_linkRateBps = rate;
-            NS_LOG_INFO("Switch ID " << m_p4SwitchId
-                                     << ": link rate from port 0 = " << m_linkRateBps << " bps");
-        }
-        else
-        {
-            NS_LOG_DEBUG("Switch ID " << m_p4SwitchId
-                                      << ": no data rate on port 0; using default 1 Gbps");
-        }
-    }
-
-    NS_LOG_DEBUG("Switch ID: " << m_p4SwitchId << " SwitchRate = " << m_switchRate
-                               << " pps (0 = no limit), link rate = " << m_linkRateBps << " bps");
-}
-
 void
 P4CoreV1model::MulticastPacket(bm::Packet* packet, unsigned int mgid)
 {
@@ -1030,64 +724,10 @@ P4CoreV1model::CopyFieldList(const std::unique_ptr<bm::Packet>& packet,
     Program(phv_copy).instanceType.In(phv_copy).set(copyType);
 }
 
-int
-P4CoreV1model::SetEgressPriorityQueueDepth(size_t port, size_t priority, const size_t depth_pkts)
-{
-    return m_queueScheduler->SetCapacity(port, priority, depth_pkts);
-}
-
-int
-P4CoreV1model::SetEgressQueueDepth(size_t port, const size_t depth_pkts)
-{
-    return m_queueScheduler->SetPortCapacity(port, depth_pkts);
-}
-
-int
-P4CoreV1model::SetAllEgressQueueDepths(const size_t depth_pkts)
-{
-    return m_queueScheduler->SetAllCapacities(depth_pkts);
-}
-
-int
-P4CoreV1model::SetEgressPriorityQueueRate(size_t port, size_t priority, const uint64_t rate_pps)
-{
-    return m_queueScheduler->SetRate(port, priority, rate_pps);
-}
-
-int
-P4CoreV1model::SetEgressQueueRate(size_t port, const uint64_t rate_pps)
-{
-    return m_queueScheduler->SetPortRate(port, rate_pps);
-}
-
-int
-P4CoreV1model::SetAllEgressQueueRates(const uint64_t rate_pps)
-{
-    return m_queueScheduler->SetAllRates(rate_pps);
-}
-
-size_t
-P4CoreV1model::GetNQueuesPerPort() const
-{
-    return m_nbQueuesPerPort;
-}
-
-size_t
-P4CoreV1model::GetEgressPriorityQueueDepth(size_t port, size_t priority) const
-{
-    return m_queueScheduler->GetCapacity(port, priority);
-}
-
-uint64_t
-P4CoreV1model::GetEgressPriorityQueueRate(size_t port, size_t priority) const
-{
-    return m_queueScheduler->GetRate(port, priority);
-}
-
 const P4CoreV1model::ProgramObjects&
 P4CoreV1model::Program(bm::PHV* phv)
 {
-    if (m_program.found)
+    if (m_programFound)
     {
         // Every PHV until the next swap is the program's (ProgramSwapped())
         NS_ASSERT_MSG(phv->num_headers() == m_program.headers,
@@ -1146,9 +786,9 @@ P4CoreV1model::Program(bm::PHV* phv)
     {
         p.outputFields.push_back(name.empty() ? PhvField{} : Required(FindField(phv, name), name));
     }
-    p.found = true;
     p.headers = phv->num_headers();
     m_program = std::move(p);
+    m_programFound = true;
     NS_LOG_INFO("Switch ID " << m_p4SwitchId << ": found the fields and objects of the program");
     return m_program;
 }
@@ -1369,7 +1009,7 @@ P4CoreV1model::TmTransmit(uint32_t outPort, uint8_t priority, std::unique_ptr<Tm
         // As on the output-queue path, the frame waits in the port's transfer
         // buffer, and the port takes its next packet (here: the TM hands it the
         // next frame) as soon as the buffer has room
-        m_tmFrameInBuffer.insert(outPort);
+        m_tmPorts->inBuffer.insert(outPort);
         SendOrBuffer(outPort, TransferFrame{ns_packet, protocol, addr_index});
         return;
     }
@@ -1388,7 +1028,7 @@ P4CoreV1model::TmTransmit(uint32_t outPort, uint8_t priority, std::unique_ptr<Tm
     const bool bridgePort = static_cast<bool>(m_switchNetDevice->GetBridgePort(outPort));
     if (bridgePort)
     {
-        m_tmFrameOnBridgePort.insert(outPort);
+        m_tmPorts->onBridgePort.insert(outPort);
     }
     Time txTime;
     bool sent = m_switchNetDevice->SendNs3Packet(ns_packet,
@@ -1403,7 +1043,7 @@ P4CoreV1model::TmTransmit(uint32_t outPort, uint8_t priority, std::unique_ptr<Tm
     // free the port now and account for the frame as dropped.
     if (!sent)
     {
-        m_tmFrameOnBridgePort.erase(outPort);
+        m_tmPorts->onBridgePort.erase(outPort);
         ScheduleTmNotifyTxDone(outPort, Time(0), TmTxOutcome::DROPPED);
     }
     else if (!bridgePort)
@@ -1424,16 +1064,6 @@ P4CoreV1model::ScheduleTmNotifyTxDone(uint32_t outPort, Time delay, TmTxOutcome 
     }
     m_pendingTxDone[outPort] =
         Simulator::Schedule(delay, &P4CoreV1model::TmNotifyTxDone, this, outPort, outcome);
-}
-
-void
-P4CoreV1model::ReleaseTmFrame(uint32_t port)
-{
-    if (m_tmFrameInBuffer.count(port) > 0 && PortCanTakePacket(port, TransmitterFree(port)))
-    {
-        m_tmFrameInBuffer.erase(port);
-        ScheduleTmNotifyTxDone(port, Time(0), TmTxOutcome::TRANSMITTED);
-    }
 }
 
 void
