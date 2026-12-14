@@ -18,15 +18,17 @@
 // rest of the call or to read the reply), and stops its services under the
 // same lock (the call that runs then ends first); then the threads of the
 // server end. The processor also marks the call in its thread, which is
-// outside the simulation (P4SwitchCore::GetRuntimeCallSwitch()).
+// outside the simulation (P4ProgramCore::GetRuntimeCallProgram()).
 
 #include "ns3/log.h"
-#include "ns3/p4-switch-core.h"
+#include "ns3/p4-program-core.h"
 
 #include <atomic>
 #include <bm/SimplePre.h>
 #include <bm/SimplePreLAG.h>
 #include <bm/Standard.h>
+#include <bm/bm_sim/simple_pre.h>
+#include <bm/bm_sim/simple_pre_lag.h>
 #include <cstdlib>
 #include <future>
 #include <iostream>
@@ -72,14 +74,14 @@ namespace ns3
 namespace
 {
 
-/// The switch whose call this thread runs (P4SwitchCore::GetRuntimeCallSwitch())
-thread_local P4SwitchCore* g_runtimeCallSwitch = nullptr;
+/// The switch whose call this thread runs (P4ProgramCore::GetRuntimeCallProgram())
+thread_local P4ProgramCore* g_runtimeCallSwitch = nullptr;
 
 /// Marks the call of a switch in this thread, while it exists
 class RuntimeCallScope
 {
   public:
-    explicit RuntimeCallScope(P4SwitchCore* core)
+    explicit RuntimeCallScope(P4ProgramCore* core)
         : m_previous(g_runtimeCallSwitch)
     {
         g_runtimeCallSwitch = core;
@@ -94,10 +96,10 @@ class RuntimeCallScope
     RuntimeCallScope& operator=(const RuntimeCallScope&) = delete;
 
   private:
-    P4SwitchCore* m_previous; ///< the switch marked before
+    P4ProgramCore* m_previous; ///< the switch marked before
 };
 
-/// Tells P4SwitchCore::ServeThrift() that the server listens, or why it does not
+/// Tells P4ProgramCore::ServeThrift() that the server listens, or why it does not
 class ServerStart : public apache::thrift::server::TServerEventHandler
 {
   public:
@@ -157,7 +159,7 @@ class ServerStart : public apache::thrift::server::TServerEventHandler
 } // namespace
 
 /// A Thrift processor that runs a call only while its switch is alive
-class P4SwitchCore::GuardedProcessor : public apache::thrift::TProcessor
+class P4ProgramCore::GuardedProcessor : public apache::thrift::TProcessor
 {
   public:
     /**
@@ -166,7 +168,7 @@ class P4SwitchCore::GuardedProcessor : public apache::thrift::TProcessor
      * \param guard the guard of the switch's services
      */
     GuardedProcessor(std::shared_ptr<apache::thrift::TProcessor> processor,
-                     P4SwitchCore* core,
+                     P4ProgramCore* core,
                      std::shared_ptr<ThriftGuard> guard)
         : m_processor(std::move(processor)),
           m_core(core),
@@ -270,18 +272,18 @@ class P4SwitchCore::GuardedProcessor : public apache::thrift::TProcessor
     }
 
     std::shared_ptr<apache::thrift::TProcessor> m_processor; ///< the processor of the service
-    P4SwitchCore* m_core;                                    ///< the switch
+    P4ProgramCore* m_core;                                   ///< the switch
     std::shared_ptr<ThriftGuard> m_guard;                    ///< the guard of the switch
 };
 
-P4SwitchCore*
-P4SwitchCore::GetRuntimeCallSwitch()
+P4ProgramCore*
+P4ProgramCore::GetRuntimeCallProgram()
 {
     return g_runtimeCallSwitch;
 }
 
 void
-P4SwitchCore::GuardThriftServices()
+P4ProgramCore::GuardThriftServices()
 {
     NS_LOG_FUNCTION(this);
     m_thriftGuard = std::make_shared<ThriftGuard>();
@@ -305,8 +307,8 @@ P4SwitchCore::GuardThriftServices()
 }
 
 void
-P4SwitchCore::AddThriftService(const std::string& name,
-                               std::shared_ptr<apache::thrift::TProcessor> processor)
+P4ProgramCore::AddThriftService(const std::string& name,
+                                std::shared_ptr<apache::thrift::TProcessor> processor)
 {
     NS_LOG_FUNCTION(this << name);
     NS_ASSERT_MSG(m_thriftProcessor, "AddThriftService() before ServeThrift()");
@@ -316,7 +318,7 @@ P4SwitchCore::AddThriftService(const std::string& name,
 }
 
 void
-P4SwitchCore::ServeThrift(int port)
+P4ProgramCore::ServeThrift(int port)
 {
     NS_LOG_FUNCTION(this << port);
     using namespace apache::thrift;
@@ -365,10 +367,10 @@ P4SwitchCore::ServeThrift(int port)
 }
 
 void
-P4SwitchCore::StopThriftServices()
+P4ProgramCore::StopThriftServices()
 {
     NS_LOG_FUNCTION(this);
-    NS_ASSERT_MSG(GetRuntimeCallSwitch() == nullptr, "StopThriftServices() in a runtime call");
+    NS_ASSERT_MSG(GetRuntimeCallProgram() == nullptr, "StopThriftServices() in a runtime call");
     // Before the server stops, so that its thread knows that it was stopped
     m_thriftStopped = true;
     // The server first: it takes no client any more, and interrupts the reads of

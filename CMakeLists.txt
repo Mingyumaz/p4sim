@@ -199,6 +199,7 @@ build_lib(
         model/switched-ethernet-channel.cc
         model/link-framing.cc
         model/eth-net-device.cc
+        model/p4-program-core.cc
         model/p4-switch-core.cc
         model/p4-switch-core-thrift.cc
         model/p4-flow-table-values.cc
@@ -250,6 +251,7 @@ build_lib(
         model/switched-ethernet-channel.h
         model/link-framing.h
         model/eth-net-device.h
+        model/p4-program-core.h
         model/p4-switch-core.h
         model/p4-flow-table-loader.h
         model/p4-queued-core.h
