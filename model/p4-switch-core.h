@@ -13,6 +13,7 @@
 #include "ns3/nstime.h"
 #include "ns3/p4-latency-features.h"
 #include "ns3/p4-learning-table.h"
+#include "ns3/p4-program-core.h"
 #include "ns3/p4-queue-scheduler.h"
 #include "ns3/p4-switch-net-device.h"
 #include "ns3/simulator.h"
@@ -20,7 +21,6 @@
 
 #include <atomic>
 #include <bm/bm_sim/packet.h>
-#include <bm/bm_sim/phv.h>
 #include <bm/bm_sim/simple_pre_lag.h>
 #include <bm/bm_sim/switch.h>
 #include <deque>
@@ -30,7 +30,6 @@
 #include <random>
 #include <set>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -58,14 +57,13 @@ class P4OtherSystemQueueTestCase;
 class P4RateChangeRetryTestCase;
 class P4ThriftQueuedCallTestCase;
 class P4ThriftLockProbe;
-class P4WarnOnceThreadsTestCase;
 
 namespace ns3
 {
 
 class P4SwitchNetDevice;
 
-class P4SwitchCore : public bm::Switch
+class P4SwitchCore : public P4ProgramCore
 {
   public:
     /**
@@ -531,25 +529,6 @@ class P4SwitchCore : public bm::Switch
      */
     bool IsOutsideOwnEvents() const;
 
-    // === override ===
-    /**
-     * @brief [Deprecated] Receive a packet from the network, using ReceivePacket instead.
-     * @param port_num the port number
-     * @param buffer the buffer
-     * @param len the length of the buffer
-     */
-    int receive_(uint32_t port_num, const char* buffer, int len) override;
-
-    /**
-     * @brief Call this function after initialization of the switch to start the switch
-     */
-    void start_and_return_() override;
-
-    /**
-     *  @brief Notify the switch of a configuration swap
-     */
-    void swap_notify_() override;
-
     /**
      * @brief Reset the target-specific state of the switch
      */
@@ -604,57 +583,6 @@ class P4SwitchCore : public bm::Switch
     ///        afterwards, so the learning table forgets its entries. The groups of
     ///        action selectors are deleted first, since BMv2 keeps their handles.
     bm::RuntimeInterface::ErrorCode reset_state() override;
-
-    // === Counters and meters of the runtime API (runtime CLI, P4RuntimeApi) ===
-    // A PSA or PNA program declares Counter and Meter as externs, which keep
-    // their own arrays (utils/psa_externs). As in BMv2's psa_switch, these calls
-    // reach the extern of that name; any other name goes to BMv2's counter and
-    // meter arrays, as before (v1model, direct counters and meters).
-
-    /// @brief Read a counter (runtime API)
-    bm::Counter::CounterErrorCode read_counters(
-        bm::cxt_id_t cxt_id,
-        const std::string& counter_name,
-        size_t index,
-        bm::MatchTableAbstract::counter_value_t* bytes,
-        bm::MatchTableAbstract::counter_value_t* packets) override;
-
-    /// @brief Reset all counters of a counter array (runtime API)
-    bm::Counter::CounterErrorCode reset_counters(bm::cxt_id_t cxt_id,
-                                                 const std::string& counter_name) override;
-
-    /// @brief Write a counter (runtime API)
-    bm::Counter::CounterErrorCode write_counters(
-        bm::cxt_id_t cxt_id,
-        const std::string& counter_name,
-        size_t index,
-        bm::MatchTableAbstract::counter_value_t bytes,
-        bm::MatchTableAbstract::counter_value_t packets) override;
-
-    /// @brief Set the rates of all meters of a meter array (runtime API)
-    bm::Meter::MeterErrorCode meter_array_set_rates(
-        bm::cxt_id_t cxt_id,
-        const std::string& meter_name,
-        const std::vector<bm::Meter::rate_config_t>& configs) override;
-
-    /// @brief Set the rates of one meter (runtime API)
-    bm::Meter::MeterErrorCode meter_set_rates(
-        bm::cxt_id_t cxt_id,
-        const std::string& meter_name,
-        size_t idx,
-        const std::vector<bm::Meter::rate_config_t>& configs) override;
-
-    /// @brief Read the rates of one meter (runtime API)
-    bm::Meter::MeterErrorCode meter_get_rates(
-        bm::cxt_id_t cxt_id,
-        const std::string& meter_name,
-        size_t idx,
-        std::vector<bm::Meter::rate_config_t>* configs) override;
-
-    /// @brief Unset the rates of one meter (runtime API)
-    bm::Meter::MeterErrorCode meter_reset_rates(bm::cxt_id_t cxt_id,
-                                                const std::string& meter_name,
-                                                size_t idx) override;
 
     /**
      * @brief Whether a swap waits for the switch to empty (see swap_configs())
@@ -739,21 +667,6 @@ class P4SwitchCore : public bm::Switch
     /// @brief The names in the PHV of the scheduler's output fields, as
     ///        GetSchedulerInputFields()
     const std::vector<std::string>& GetSchedulerOutputFields() const;
-
-    /**
-     * @brief Find a field of the user metadata in a P4 program
-     * @param config the BMv2 JSON of the program
-     * @param name the name: "rank" finds "<struct type>.rank" of the user
-     *        metadata, the full name "<struct type>.rank" that field alone
-     * @param attribute the attribute that gave the name ("RankField"), for the message
-     * @param field gets its name in the PHV, "scalars.<struct type>.rank"
-     * @return an error message (no such field, several, more than 64 bits);
-     *         empty if \p field is set
-     */
-    static std::string FindMetadataField(const std::string& config,
-                                         const std::string& name,
-                                         const std::string& attribute,
-                                         std::string* field);
     /// \}
 
     // Disabling copy and move operations
@@ -804,50 +717,6 @@ class P4SwitchCore : public bm::Switch
      * CheckPendingSwap() when such a frame leaves. The default: none.
      */
     virtual bool HoldsQueuedFrames() const;
-
-    /// Print a warning on stderr, once per switch and text; also from a runtime
-    /// call, while the simulation runs
-    void WarnOnce(const std::string& message);
-
-    /// A field of the PHV, found by its name once per program: the index of its
-    /// header in the PHV and its offset in the header. Every PHV of a program
-    /// has the same headers, so these find the field in any of them without
-    /// the string hash and map lookup of PHV::get_field(name). Each core finds
-    /// the fields it uses on every packet at the first packet after the start
-    /// and after a swap (ProgramSwapped()).
-    struct PhvField
-    {
-        int header{-1}; ///< the header's index in the PHV; -1: the program has no such field
-        int offset{0};  ///< the field's offset in its header
-
-        /// @return the program has the field
-        bool Exists() const
-        {
-            return header >= 0;
-        }
-
-        /// @param phv a PHV of the program
-        /// @return the field in \p phv
-        bm::Field& In(bm::PHV* phv) const
-        {
-            return phv->get_field(static_cast<bm::header_id_t>(header), offset);
-        }
-    };
-
-    /**
-     * @brief Find a field by name in a PHV
-     * @param phv a PHV of the program
-     * @param name the field's name, also an alias (intrinsic_metadata.*); empty: none
-     * @return its header and offset; header -1 if the program has no such field
-     */
-    static PhvField FindField(bm::PHV* phv, const std::string& name);
-
-    /**
-     * @param field a field of the program
-     * @param name its name, for the message
-     * @return \p field; ends the simulation if the program has no such field
-     */
-    PhvField Required(PhvField field, std::string_view name) const;
 
     /**
      * @brief Called when the queue scheduler says that the next packet of
@@ -1091,7 +960,6 @@ class P4SwitchCore : public bm::Switch
     /// The transfer buffer of each port, oldest frame first (see SetTransferBufferSize())
     std::unordered_map<uint32_t, std::deque<TransferFrame>> m_transferBuffers;
 
-    int m_p4SwitchId;                          //!< ID of the switch
     P4SwitchNetDevice* m_switchNetDevice;      //!< Pointer to the switch net device
     bool m_enableQueueingMetadata{false};      //!< Enable queueing metadata
     uint32_t m_dropPort;                       //!< Port to drop packets
@@ -1172,7 +1040,6 @@ class P4SwitchCore : public bm::Switch
     size_t m_nbQueuesPerPort{0};        //!< Priorities per port (InitQueueScheduler())
     size_t m_queueBufferSize{0};        //!< QueueBufferSize: capacity of an output queue
     bool m_queuesStarted{false};        //!< StartQueueScheduler() has run
-    uint64_t m_packetId{0};             //!< Packet ID
     uint64_t m_startTimestamp;          //!< Start time of the switch
     std::atomic<int64_t> m_clock{0};    //!< SimulationNow() last read, in time steps
     bool m_threadClocks{false};         //!< the simulator has a clock per thread
@@ -1389,8 +1256,6 @@ class P4SwitchCore : public bm::Switch
 
     std::unordered_map<uint32_t, EgressBooking> m_egressBookings; //!< per port
     uint64_t m_egressBusyDrops{0};                                //!< see GetEgressBusyDrops()
-    std::set<std::string> m_warnings;                    //!< printed by WarnOnce()
-    std::mutex m_warningsMutex; //!< guards m_warnings: a runtime call may warn (reset_state())
     std::unique_ptr<P4LearningTable> m_learningTable;    //!< see SetLearningTable()
 
     /// @return the lock of the learning table (P4LearningTable::LockControlPlane()),
