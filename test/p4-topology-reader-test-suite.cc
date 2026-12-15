@@ -85,6 +85,7 @@ private:
  * them, with a newline or without one (with one, the file failed). A node that
  * no link names is created after the others (it was a null pointer in the
  * containers). Blank lines are ignored, but every declared link must parse.
+ * A node or cumulative link count that would overflow an int aborts the read.
  */
 class P4TopologyReaderFilesTestCase : public TestCase
 {
@@ -96,6 +97,34 @@ private:
   Ptr<P4TopologyReader> Read (const std::string &name, const std::string &text)
   {
     return ReadTopologyText (CreateTempDirFilename (name), text);
+  }
+
+  void CheckNodeLimit (const std::string &switches, const std::string &hosts)
+  {
+    const std::string path = CreateTempDirFilename ("too-many-nodes.txt");
+    const std::string header = switches + " " + hosts + " 0\n";
+    const auto child = p4sim_test::RunInChild ([&] () { ReadTopologyText (path, header); });
+    NS_TEST_EXPECT_MSG_EQ (child.aborted, true, "Read " << header);
+    const std::string message = path + " (switches=" + switches + ", hosts=" + hosts
+                                + ", links=0): node count 2147483648 exceeds 2147483647";
+    NS_TEST_EXPECT_MSG_NE (child.output.find (message), std::string::npos, child.output);
+  }
+
+  void CheckLinkLimit ()
+  {
+    const std::string path = CreateTempDirFilename ("too-many-links.txt");
+    const auto child = p4sim_test::RunInChild ([&] () {
+      auto reader = ReadTopologyText (path, "1 1 1\n1 h 0 s 1Gbps 1ms\n");
+      if (reader)
+        {
+          std::ofstream (path) << "1 1 2147483647\n";
+          reader->Read ();
+        }
+    });
+    NS_TEST_EXPECT_MSG_EQ (child.aborted, true, "Too many links across two reads");
+    NS_TEST_EXPECT_MSG_NE (
+        child.output.find ("too many links (existing=1, new=2147483647, limit=2147483647)"),
+        std::string::npos, child.output);
   }
 
   void DoRun () override
@@ -149,6 +178,12 @@ private:
     NS_TEST_EXPECT_MSG_EQ (Read ("function-index.txt", links + "1 BASIC\n"), nullptr,
                            "Network function of switch 1 of 1 switch");
     NS_TEST_EXPECT_MSG_EQ (Read ("negative-count.txt", "1 -2 0\n"), nullptr, "-2 hosts");
+    NS_TEST_EXPECT_MSG_EQ (Read ("negative-switches.txt", "-1 1 0\n"), nullptr, "-1 switches");
+    NS_TEST_EXPECT_MSG_EQ (Read ("bad-count.txt", "2147483648 0 0\n"), nullptr,
+                           "A single count outside the range of int");
+    CheckNodeLimit ("2147483647", "1");
+    CheckNodeLimit ("1", "2147483647");
+    CheckLinkLimit ();
 
     Ptr<P4TopologyReader> unlinked
         = Read ("unlinked.txt", "1 3 2\n1 h 0 s 1Gbps 1ms\n2 h 0 s 1Gbps 1ms\n");
