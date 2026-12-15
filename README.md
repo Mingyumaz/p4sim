@@ -28,7 +28,7 @@ P4sim is open-source software licensed under the Apache License 2.0; some files 
 * **Control plane**: flow-table files at start-up; during the simulation, `P4Controller` changes tables, counters, meters, registers and mirroring sessions, learns from `digest()` records and swaps the P4 program. A learning table can model the capacity, eviction, aging and learning delay of a target.
 * **Debugging and reproducibility**: the network runs on simulated time, not on the wall clock. A breakpoint in a debugger stops all of it, and nothing in it moves on while you look, unlike an emulation in real time; a function scheduled at any simulated time can print the tables, counters, registers and meters of a switch (`P4Controller`). BMv2's log follows every packet through the pipeline (`BmLogLevel=trace`), and pcap files and trace sources show the frames. The same seed and run number give the same results ([doc/switch.md](doc/switch.md#time-and-random-numbers-in-the-p4-program)).
 * **Scale**: built for large networks and high traffic rates, and optionally in parallel, in several threads with Unison for ns-3 or in several MPI processes ([doc/parallel.md](doc/parallel.md)). On eight cores, eight threads ran the traffic of a k=8 fat tree 6.8 times as fast as ns-3's default simulator ([doc/performance.md](doc/performance.md#parallel-runs)).
-* **Tested**: the CI builds P4sim with ns-3.39, ns-3.49, ns-3.49 with MPI, and Unison for ns-3, and runs every test suite and example in each ([test/Readme.md](test/Readme.md)).
+* **Tested**: the CI runs the [test suites and examples](test/Readme.md) on ns-3.39, ns-3.49 with and without MPI, and Unison 3.39 and 3.46.1 with multithreading enabled.
 
 ---
 
@@ -53,7 +53,7 @@ The figure is an editable draw.io SVG: open [doc/figures/p4sim-architecture.draw
 
 ## Installation & Setup
 
-P4sim is an ns-3 module: it lives in `contrib/p4sim` of an ns-3 tree and needs BMv2 and the P4 compiler p4c. It builds with ns-3.39 to ns-3.49 and is tested with ns-3.39 and ns-3.49 and BMv2 1.15.9. There are four ways to set it up:
+P4sim is an ns-3 module: it lives in `contrib/p4sim` of an ns-3 tree and needs BMv2 and the P4 compiler p4c. It builds with ns-3.39 to ns-3.49 and is tested with ns-3.39, ns-3.49, Unison 3.39 and 3.46.1, and BMv2 1.15.9. There are four ways to set it up:
 
 | Way | Time | Where |
 |---|---|---|
@@ -237,7 +237,7 @@ xdg-open doc/html/index.html
 - `SwitchRate` models only the throughput of the P4 pipeline, not its per-packet latency: a packet that finds the pipeline idle passes it without delay. Use `PipelineDelay` or a `TargetProfile` for the latency.
 - On v1model and PSA, a packet and its copies go back into the pipeline (resubmit, recirculation, egress clone) at most 4096 times at one point in time; further copies are dropped, with a warning. Without `SwitchRate`, a resubmitted pass takes no simulated time; without `PipelineDelay`, nor does a recirculated one, nor an egress clone that the egress drops again. A program that does so without end would otherwise stop the simulation ([doc/switch.md](doc/switch.md)).
 - Every device stores a frame completely before it forwards it, except a switch with the `cut-through-reference` profile (v1model, switched-Ethernet ports, no buffer). P4sim does not model the stages of a hardware pipeline; the `tofino-like` profile gives the latency of Tofino's ingress pipeline by a published linear model ([doc/latency-model.md](doc/latency-model.md)).
-- ns-3.39 to ns-3.49; tested with ns-3.39 and ns-3.49.
+- P4sim supports ns-3.39 to ns-3.49. The [CI](.github/workflows/docker.yml) tests the oldest and newest releases and two [Unison releases](doc/installation.md#several-threads-unison-for-ns-3).
 - PNA has no Thrift service of its own: its `FlowTablePath` holds commands of BMv2's generic `bm_CLI`, which has the table commands but not the time commands of `pna_nic_CLI`.
 - PSA and PNA programs give no digest records, as BMv2's `psa_switch` and `pna_nic` give none.
 - PSA and PNA programs can use the externs `Counter`, `Meter`, `Hash`, `InternetChecksum` and `Random` (BMv2's, in [utils/psa_externs](utils/psa_externs)). p4c does not compile `DirectCounter` and `DirectMeter`, or a `Counter` in a PNA program, for BMv2 yet. Their meters measure simulation time, as `meter.execute_meter()` of v1model does.

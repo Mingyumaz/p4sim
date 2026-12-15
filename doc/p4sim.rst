@@ -195,8 +195,9 @@ Scope and Limitations
   target profile (``TargetProfile``, ``doc/latency-model.md``) adds a
   per-packet latency (a Tofino-like switch, by published measurements) or a
   zero-buffer cut-through switch; otherwise every hop is store and forward.
-* P4sim builds with ns-3.39 to ns-3.49 and is tested with ns-3.39 and ns-3.49,
-  BMv2 1.15.9, on Ubuntu 24.04 and 26.04.  From ns-3.41 on, |ns3| builds as
+* P4sim builds with ns-3.39 to ns-3.49 and has been tested with BMv2 1.15.9
+  on Ubuntu 24.04 and 26.04.  The CI tests ns-3.39, ns-3.49 with and without
+  MPI, and Unison 3.39 and 3.46.1 with MTP.  From ns-3.41 on, |ns3| builds as
   C++20 or C++23, and the spdlog that BMv2 bundles does not compile as C++20;
   P4sim then uses a copy of these headers with the fix
   (``patches/bmv2-spdlog-cxx20.patch``).

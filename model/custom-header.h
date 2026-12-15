@@ -60,10 +60,12 @@ class CustomHeader : public Header
     // bool SetHeaderForPacket (Ptr<Packet> packet, HeaderLayer layer, HeaderLayerOperator
     // operation);
 
-    // Add a field definition [Deprecated]
+    // Append a field with initial value zero. A width above 64 bits throws
+    // std::invalid_argument.
     void AddField(const std::string& name, uint32_t bitWidth);
 
-    // Set a field value [Deprecated]
+    // Set the first field with this name. Throws std::invalid_argument if
+    // the field is missing and std::out_of_range if the value does not fit.
     void SetField(const std::string& name, uint64_t value);
 
     // Set which field (its index, 0 by default) holds the protocol number of

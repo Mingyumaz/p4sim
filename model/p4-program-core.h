@@ -316,10 +316,15 @@ class P4ProgramCore : public bm::Switch
 
     // === override ===
     /**
-     * @brief [Deprecated] Receive a packet from the network, using ReceivePacket instead.
+     * @brief Ignore packets passed to BMv2's receive hook.
+     *
+     * BMv2 requires this override. P4sim's device manager has no BMv2 ports.
+     * P4SwitchNetDevice delivers frames to P4SwitchCore::ReceivePacket().
+     *
      * @param port_num the port number
      * @param buffer the buffer
      * @param len the length of the buffer
+     * @return Always 0.
      */
     int receive_(uint32_t port_num, const char* buffer, int len) override;
 
