@@ -3,7 +3,8 @@
 
 /*
  * P4Controller: flow entries, action profiles, meter arrays and mirroring
- * sessions on a v1model switch; flow entries on PSA, PNA and the pipeline core,
+ * sessions on a v1model switch; the registered switches by index (GetSwitch()),
+ * read through P4RuntimeApi; flow entries on PSA, PNA and the pipeline core,
  * and mirroring sessions on PSA. Every change is read back from the switch
  * through the BMv2 runtime API or, for mirroring sessions, the API of the P4
  * core. Also the commands that simple_switch_CLI adds to the runtime CLI, through
@@ -531,6 +532,54 @@ class P4ControllerFlowEntryTestCase : public P4TestCase
 
         controller.DeleteFlowEntry(0, table, handle);
         NS_TEST_EXPECT_MSG_EQ(controller.GetTableEntryCount(0, table), 2, "Entry not deleted");
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
+ * GetSwitch() gives the registered switches by their index, and null for an
+ * index without a switch; P4RuntimeApi on a switch from it returns the values
+ * that the controller only logs.
+ */
+class P4ControllerGetSwitchTestCase : public P4TestCase
+{
+  public:
+    P4ControllerGetSwitchTestCase()
+        : P4TestCase("GetSwitch() gives the registered switches")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SetDataDir(NS_TEST_SOURCEDIR);
+        const std::string json = CreateDataDirFilename("p4src/simple_v1model/simple_v1model.json");
+        Ptr<P4SwitchNetDevice> loaded =
+            CreateSwitch(json, CreateDataDirFilename("p4src/simple_v1model/flowtable_0.txt"));
+        Ptr<P4SwitchNetDevice> empty = CreateSwitch(json, "");
+        P4Controller controller;
+        NS_TEST_EXPECT_MSG_EQ(static_cast<bool>(controller.GetSwitch(0)),
+                              false,
+                              "A switch before any is registered");
+        controller.RegisterSwitch(loaded);
+        controller.RegisterSwitch(empty);
+        NS_TEST_EXPECT_MSG_EQ((controller.GetSwitch(0) == loaded), true, "Switch 0");
+        NS_TEST_EXPECT_MSG_EQ((controller.GetSwitch(1) == empty), true, "Switch 1");
+        NS_TEST_EXPECT_MSG_EQ(static_cast<bool>(controller.GetSwitch(2)),
+                              false,
+                              "Switch 2, not registered");
+
+        const std::string table = "MyIngress.ipv4_nhop";
+        Ptr<P4SwitchNetDevice> sw = controller.GetSwitch(0);
+        NS_TEST_ASSERT_MSG_EQ(static_cast<bool>(sw), true, "Switch 0");
+        NS_TEST_ASSERT_MSG_NE(sw->GetCore(), nullptr, "The core of switch 0");
+        P4RuntimeApi api(*sw->GetCore());
+        NS_TEST_EXPECT_MSG_EQ(api.GetNumEntries(table), 2, "Entries of switch 0");
+        NS_TEST_EXPECT_MSG_EQ(api.GetFlowEntries(table).size(), 2, "Entries read from switch 0");
+        NS_TEST_EXPECT_MSG_EQ(
+            P4RuntimeApi(*controller.GetSwitch(1)->GetCore()).GetNumEntries(table),
+            0,
+            "Entries of switch 1");
     }
 };
 
@@ -1841,6 +1890,7 @@ class P4ControllerTestSuite : public TestSuite
         : TestSuite("p4-controller", TestSuite::Type::UNIT)
     {
         AddTestCase(new P4ControllerFlowEntryTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4ControllerGetSwitchTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4ControllerActionProfileTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4ControllerMeterTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4RuntimeApiNullOutputTestCase, P4SIM_TEST_QUICK);
