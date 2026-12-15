@@ -17,6 +17,11 @@ full-duplex `SwitchedEthernetChannel`. A switch can also have bridge ports
 - **`SwitchedEthernetHostDevice`** (on each host) is a plain Ethernet NIC. It adds
   the Ethernet header, puts the frames on the channel one at a time from its
   transmit queue, and passes received payloads up to the IP stack.
+  Without IP, ns-3's packet sockets (`PacketSocketHelper`) send and receive
+  raw frames through it, for headers of your own: the socket gives the
+  EtherType, and the payload follows the Ethernet header unchanged (set the
+  protocol of a receiving `PacketSocketAddress`, 0 for every EtherType; its
+  constructor leaves it unset).
   `SwitchedEthernetHelper` creates it. It cannot be a bridge port of a switch
   (`AddBridgePort()` refuses it): a switch connects to a `SwitchedEthernetChannel`
   with `Attach()`.
