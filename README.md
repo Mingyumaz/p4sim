@@ -100,7 +100,7 @@ cd ~/workdir/ns3.39
 
 `main` holds P4sim 2.x; version 2.0 added the switched-Ethernet ports, the event-driven egress (v1model, PSA and PNA), the traffic manager and `PipelineDelay`. `main-deprecated` keeps the 1.x line (v1.0.0 and its later fixes, bridge ports only); it gets no more changes.
 
-P4sim 2.4 was the last version to accept the `ChannelType` and `EnableTracing` attributes and the meter-array overloads of `P4Controller::SetMeterRates()`, `GetMeterRates()` and `ResetMeterRates()`. Remove the two attributes from scripts; they had no effect. An old meter-array call now fails to compile: use `MeterSetRates()`, `MeterGetRates()` and `MeterResetRates()` for a meter array; the calls for a table entry keep their names.
+P4sim 2.4 was the last version to accept the `ChannelType` and `EnableTracing` attributes and the meter-array overloads of `P4Controller::SetMeterRates()`, `GetMeterRates()` and `ResetMeterRates()`. Remove the two attributes from scripts; they had no effect. An old meter-array call now fails to compile: use `MeterSetRates()`, `MeterGetRates()` and `MeterResetRates()` for a meter array; the calls for a table entry keep their names. It was also the last version with the conversions `IntToStr`, `StrToInt`, `StrToDouble`, `HexCharToInt`, `HexStrToBytes`, `IpStrToBytes`, `IntToBytes` and `ParseParam` of [`format-utils.h`](utils/format-utils.h), which P4sim no longer used; a call to one now fails to compile. Use `std::to_string`, `std::from_chars` or `std::stod` for numbers and `Ipv4Address::Serialize()` for the bytes of an IPv4 address, and write values directly in flow-table files.
 
 ---
 
