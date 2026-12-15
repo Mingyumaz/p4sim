@@ -55,6 +55,12 @@ class FattreeTopoHelper
     FattreeTopoHelper(unsigned int podNum, std::string topoFileName = "topo.txt");
     ~FattreeTopoHelper();
 
+    /**
+     * Abort if the pod count is invalid or the topology counts would overflow.
+     * \param podNum Number of pods in the fat tree.
+     */
+    static void CheckPodCount(unsigned int podNum);
+
     unsigned int GetSwitchNum();
     unsigned int GetPodNum();
     unsigned int GetTerminalNum();

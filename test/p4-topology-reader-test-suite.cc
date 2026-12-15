@@ -85,6 +85,7 @@ private:
  * them, with a newline or without one (with one, the file failed). A node that
  * no link names is created after the others (it was a null pointer in the
  * containers). Blank lines are ignored, but every declared link must parse.
+ * A node or cumulative link count that would overflow an int aborts the read.
  */
 class P4TopologyReaderFilesTestCase : public TestCase
 {
@@ -96,6 +97,34 @@ private:
   Ptr<P4TopologyReader> Read (const std::string &name, const std::string &text)
   {
     return ReadTopologyText (CreateTempDirFilename (name), text);
+  }
+
+  void CheckNodeLimit (const std::string &switches, const std::string &hosts)
+  {
+    const std::string path = CreateTempDirFilename ("too-many-nodes.txt");
+    const std::string header = switches + " " + hosts + " 0\n";
+    const auto child = p4sim_test::RunInChild ([&] () { ReadTopologyText (path, header); });
+    NS_TEST_EXPECT_MSG_EQ (child.aborted, true, "Read " << header);
+    const std::string message = path + " (switches=" + switches + ", hosts=" + hosts
+                                + ", links=0): node count 2147483648 exceeds 2147483647";
+    NS_TEST_EXPECT_MSG_NE (child.output.find (message), std::string::npos, child.output);
+  }
+
+  void CheckLinkLimit ()
+  {
+    const std::string path = CreateTempDirFilename ("too-many-links.txt");
+    const auto child = p4sim_test::RunInChild ([&] () {
+      auto reader = ReadTopologyText (path, "1 1 1\n1 h 0 s 1Gbps 1ms\n");
+      if (reader)
+        {
+          std::ofstream (path) << "1 1 2147483647\n";
+          reader->Read ();
+        }
+    });
+    NS_TEST_EXPECT_MSG_EQ (child.aborted, true, "Too many links across two reads");
+    NS_TEST_EXPECT_MSG_NE (
+        child.output.find ("too many links (existing=1, new=2147483647, limit=2147483647)"),
+        std::string::npos, child.output);
   }
 
   void DoRun () override
@@ -149,6 +178,12 @@ private:
     NS_TEST_EXPECT_MSG_EQ (Read ("function-index.txt", links + "1 BASIC\n"), nullptr,
                            "Network function of switch 1 of 1 switch");
     NS_TEST_EXPECT_MSG_EQ (Read ("negative-count.txt", "1 -2 0\n"), nullptr, "-2 hosts");
+    NS_TEST_EXPECT_MSG_EQ (Read ("negative-switches.txt", "-1 1 0\n"), nullptr, "-1 switches");
+    NS_TEST_EXPECT_MSG_EQ (Read ("bad-count.txt", "2147483648 0 0\n"), nullptr,
+                           "A single count outside the range of int");
+    CheckNodeLimit ("2147483647", "1");
+    CheckNodeLimit ("1", "2147483647");
+    CheckLinkLimit ();
 
     Ptr<P4TopologyReader> unlinked
         = Read ("unlinked.txt", "1 3 2\n1 h 0 s 1Gbps 1ms\n2 h 0 s 1Gbps 1ms\n");
@@ -214,9 +249,8 @@ private:
 
 /**
  * \ingroup p4sim-tests
- * A fat tree has an even number of pods, at least 2: FattreeTopoHelper and the
- * fat-tree flow tables of BuildFlowtableHelper stop with a message for 3 pods
- * (they wrote past the end of a vector), and build 4 pods.
+ * Both fat-tree helpers reject invalid pod counts before computing the
+ * topology size. Check the largest valid count without building that tree.
  */
 class P4FattreePodsTestCase : public TestCase
 {
@@ -226,20 +260,28 @@ public:
 private:
   void DoRun () override
   {
-    for (unsigned int pods : { 3u, 0u })
+    FattreeTopoHelper::CheckPodCount (1420);
+    for (unsigned int pods : { 3u, 0u, 1422u, 131072u, 4294967294u })
       {
+        const std::string message = "even number of pods, at least 2 and at most 1420, got "
+                                    + std::to_string (pods);
         p4sim_test::ChildResult topo
             = p4sim_test::RunInChild ([pods] () { FattreeTopoHelper tree (pods, "unused.txt"); });
         NS_TEST_EXPECT_MSG_EQ (topo.aborted, true, "FattreeTopoHelper built " << pods << " pods");
-        NS_TEST_EXPECT_MSG_NE (topo.output.find ("even number of pods"), std::string::npos,
-                               "Message: " << topo.output);
+        NS_TEST_EXPECT_MSG_NE (topo.output.find (message), std::string::npos, topo.output);
         p4sim_test::ChildResult tables
             = p4sim_test::RunInChild ([pods] () { BuildFlowtableHelper helper ("fattree", pods); });
         NS_TEST_EXPECT_MSG_EQ (tables.aborted, true,
                                "BuildFlowtableHelper took " << pods << " pods");
+        NS_TEST_EXPECT_MSG_NE (tables.output.find (message), std::string::npos, tables.output);
       }
     FattreeTopoHelper tree (4, "unused.txt");
     NS_TEST_EXPECT_MSG_EQ (tree.GetPodNum (), 4, "4 pods");
+    NS_TEST_EXPECT_MSG_EQ (tree.GetSwitchNum (), 20, "Switches in a 4-pod tree");
+    NS_TEST_EXPECT_MSG_EQ (tree.GetTerminalNum (), 16, "Hosts in a 4-pod tree");
+    NS_TEST_EXPECT_MSG_EQ (tree.GetLinkNum (), 48, "Links in a 4-pod tree");
+    BuildFlowtableHelper tables ("fattree", 4);
+    BuildFlowtableHelper other ("default", 1422);
   }
 };
 

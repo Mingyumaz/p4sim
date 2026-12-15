@@ -18,9 +18,13 @@
  * Modified: Mingyu Ma <mingyu.ma@tu-dresden.de>
  */
 
-#include "ns3/log.h"
 #include "ns3/p4-topology-reader.h"
 
+#include "ns3/abort.h"
+#include "ns3/log.h"
+
+#include <climits>
+#include <cstdint>
 #include <fstream>
 #include <sstream>
 #include <vector>
@@ -206,7 +210,7 @@ P4TopologyReader::Read()
     std::string dataRate, delay;
 
     int createdNodeNum = 0;
-    int nodeNum = 0, switchNum = 0, hostNum = 0, linkNum = 0;
+    int switchNum = 0, hostNum = 0, linkNum = 0;
 
     std::string line;
     std::istringstream lineStream;
@@ -233,11 +237,22 @@ P4TopologyReader::Read()
         return false;
     }
 
+    const int64_t totalNodes = static_cast<int64_t>(switchNum) + hostNum;
+    NS_ABORT_MSG_IF(totalNodes > INT_MAX,
+                    GetFileName() << " (switches=" << switchNum << ", hosts=" << hostNum
+                                  << ", links=" << linkNum << "): node count " << totalNodes
+                                  << " exceeds " << INT_MAX);
+    // Read() appends links. Keep LinksSize() representable even across reads.
+    // At most two ports per link then fit in each uint32_t port counter.
+    NS_ABORT_MSG_IF(m_linksList.size() > static_cast<size_t>(INT_MAX - linkNum),
+                    GetFileName() << ": too many links (existing=" << m_linksList.size()
+                                  << ", new=" << linkNum << ", limit=" << INT_MAX << ")");
+
     NS_LOG_INFO("P4 topology with " << switchNum << " switches, " << hostNum << " hosts, and "
                                     << linkNum << " links.");
 
     // Initialize nodes
-    nodeNum = switchNum + hostNum;
+    const int nodeNum = static_cast<int>(totalNodes);
     nodes.resize(nodeNum, nullptr);
 
     // Read the whole file before creating a node: a node stays in the
