@@ -6,7 +6,7 @@
 
 #include "build-flowtable-helper.h"
 
-#include "ns3/abort.h"
+#include "ns3/fattree-topo-helper.h"
 #include "ns3/log.h"
 
 #include <fstream>
@@ -24,8 +24,10 @@ NS_LOG_COMPONENT_DEFINE("BuildFlowtableHelper");
 BuildFlowtableHelper::BuildFlowtableHelper(std::string buildType, unsigned int podNum)
 {
     NS_LOG_FUNCTION(this);
-    NS_ABORT_MSG_IF(buildType == "fattree" && (podNum < 2 || podNum % 2 != 0),
-                    "A fat tree needs an even number of pods, at least 2: " << podNum);
+    if (buildType == "fattree")
+    {
+        FattreeTopoHelper::CheckPodCount(podNum);
+    }
     m_buildType = buildType;
     m_podNum = podNum;
 }

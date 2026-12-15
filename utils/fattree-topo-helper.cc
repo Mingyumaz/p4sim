@@ -102,14 +102,24 @@ FattreeTopoHelper::UintToStr(unsigned int temp)
 }
 
 void
+FattreeTopoHelper::CheckPodCount(unsigned int podNum)
+{
+    // P4TopologyReader reads counts as 32-bit signed integers. For k pods
+    // and C = (k/2)^2, the 3kC links reach the limit before the (k+5)C nodes.
+    // 1420 pods give 2,147,466,000 links and 1422 give 2,156,552,586.
+    constexpr unsigned int maxPods = 1420;
+    NS_ABORT_MSG_IF(podNum < 2 || podNum % 2 != 0 || podNum > maxPods,
+                    "A fat tree needs an even number of pods, at least 2 and at most "
+                        << maxPods << ", got " << podNum);
+}
+
+void
 FattreeTopoHelper::Build(unsigned int podNum)
 {
+    CheckPodCount(podNum);
     // k pods of k/2 aggregation and k/2 edge switches each, (k/2)^2 core switches
-    NS_ABORT_MSG_IF(podNum < 2 || podNum % 2 != 0,
-                    "A fat tree needs an even number of pods, at least 2: " << podNum);
     m_podNum = podNum;
     m_coreSwitchNum = (podNum / 2) * (podNum / 2);
-    // maybe overflow
     m_switchNum = 5 * m_coreSwitchNum;
     m_terminalNum = m_coreSwitchNum * podNum;
     m_switchLinkNodeTypeIndex.resize(m_switchNum);

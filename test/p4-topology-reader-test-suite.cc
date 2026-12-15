@@ -249,9 +249,8 @@ private:
 
 /**
  * \ingroup p4sim-tests
- * A fat tree has an even number of pods, at least 2: FattreeTopoHelper and the
- * fat-tree flow tables of BuildFlowtableHelper stop with a message for 3 pods
- * (they wrote past the end of a vector), and build 4 pods.
+ * Both fat-tree helpers reject invalid pod counts before computing the
+ * topology size. Check the largest valid count without building that tree.
  */
 class P4FattreePodsTestCase : public TestCase
 {
@@ -261,20 +260,28 @@ public:
 private:
   void DoRun () override
   {
-    for (unsigned int pods : { 3u, 0u })
+    FattreeTopoHelper::CheckPodCount (1420);
+    for (unsigned int pods : { 3u, 0u, 1422u, 131072u, 4294967294u })
       {
+        const std::string message = "even number of pods, at least 2 and at most 1420, got "
+                                    + std::to_string (pods);
         p4sim_test::ChildResult topo
             = p4sim_test::RunInChild ([pods] () { FattreeTopoHelper tree (pods, "unused.txt"); });
         NS_TEST_EXPECT_MSG_EQ (topo.aborted, true, "FattreeTopoHelper built " << pods << " pods");
-        NS_TEST_EXPECT_MSG_NE (topo.output.find ("even number of pods"), std::string::npos,
-                               "Message: " << topo.output);
+        NS_TEST_EXPECT_MSG_NE (topo.output.find (message), std::string::npos, topo.output);
         p4sim_test::ChildResult tables
             = p4sim_test::RunInChild ([pods] () { BuildFlowtableHelper helper ("fattree", pods); });
         NS_TEST_EXPECT_MSG_EQ (tables.aborted, true,
                                "BuildFlowtableHelper took " << pods << " pods");
+        NS_TEST_EXPECT_MSG_NE (tables.output.find (message), std::string::npos, tables.output);
       }
     FattreeTopoHelper tree (4, "unused.txt");
     NS_TEST_EXPECT_MSG_EQ (tree.GetPodNum (), 4, "4 pods");
+    NS_TEST_EXPECT_MSG_EQ (tree.GetSwitchNum (), 20, "Switches in a 4-pod tree");
+    NS_TEST_EXPECT_MSG_EQ (tree.GetTerminalNum (), 16, "Hosts in a 4-pod tree");
+    NS_TEST_EXPECT_MSG_EQ (tree.GetLinkNum (), 48, "Links in a 4-pod tree");
+    BuildFlowtableHelper tables ("fattree", 4);
+    BuildFlowtableHelper other ("default", 1422);
   }
 };
 
