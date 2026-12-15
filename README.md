@@ -102,6 +102,10 @@ cd ~/workdir/ns3.39
 
 P4sim 2.4 was the last version to accept the `ChannelType` and `EnableTracing` attributes and the meter-array overloads of `P4Controller::SetMeterRates()`, `GetMeterRates()` and `ResetMeterRates()`. Remove the two attributes from scripts; they had no effect. An old meter-array call now fails to compile: use `MeterSetRates()`, `MeterGetRates()` and `MeterResetRates()` for a meter array; the calls for a table entry keep their names.
 
+### Versions and compatibility
+
+Code that builds on P4sim, such as another ns-3 module or a script, can check the version with `#include "ns3/p4sim-version.h"`: `P4SIM_VERSION_STRING` (for example `2.4.0`, with `+dev` on `main` between releases) and `P4SIM_VERSION_AT_LEAST(major, minor, patch)`. Such code uses P4sim through the names of attributes and trace sources (such as `ns3::P4SwitchNetDevice::QueueBufferSize` and `MacRx`) and the public headers. A minor or patch release keeps them; a major release may remove or rename one, after the README has announced it in an earlier release, as above.
+
 ---
 
 ## P4sim Development Workflow

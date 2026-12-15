@@ -449,6 +449,9 @@ Output
   ``MacRx``, ``MacRxDrop`` (full input buffer), ``Sniffer``,
   ``PromiscSniffer``, ``SwitchEvent`` and ``Digest`` (the records of
   ``digest()``).
+* **Version** -- ``ns3/p4sim-version.h`` gives the version of P4sim
+  (``P4SIM_VERSION_STRING``, ``P4SIM_VERSION_AT_LEAST()``), for code that
+  builds on P4sim.
 * **Logging** -- each component has its own ``NS_LOG`` component
   (e.g. ``P4SwitchNetDevice``, ``P4CoreV1model``, ``P4Controller``), and BMv2
   writes its pipeline log as set by ``BmLogLevel``.
@@ -540,7 +543,7 @@ Troubleshooting
 Validation
 **********
 
-The module has 24 test suites with 380 test cases, from unit tests of
+The module has 24 test suites with 381 test cases, from unit tests of
 single classes to packet tests that send frames through a switch and check the
 frames that leave it (``p4-packet``, with test files in the format of p4c's
 STF).  Among them:

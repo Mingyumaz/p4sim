@@ -248,6 +248,7 @@ build_lib(
         utils/psa_externs/psa-externs.h
         utils/fattree-topo-helper.h
         utils/p4sim-ns3-compat.h
+        utils/p4sim-version.h
         model/switched-ethernet-channel.h
         model/link-framing.h
         model/eth-net-device.h
