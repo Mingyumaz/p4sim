@@ -58,6 +58,11 @@
  * - A scheduler kept after its switch is destroyed holds no packet.
  * - PSA (program p4src/pifo/fields_psa): P4PifoScheduler and a PIFO tree whose
  *   root has a rate send by rank, the tree at the rate of the frames' bytes.
+ * - The queue traces of the switch (QueueEnqueue, QueueDequeue, QueueDrop) on
+ *   v1model with strict priority and with a PIFO that pushes packets out, on
+ *   PSA and on PNA: what enters leaves or is dropped, with its time in the
+ *   queues, the backlog of the port, and enq_qdepth and deq_qdepth as the
+ *   program sees them.
  */
 
 #include "run-in-child.h"
@@ -82,10 +87,12 @@
 #include <array>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <random>
 #include <sstream>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace ns3;
@@ -3615,9 +3622,186 @@ class PsaPifoTestCase : public TestCase
     }
 };
 
+/// A queue trace of the switch (QueueEnqueue, QueueDequeue, QueueDrop) as it fired
+struct QueueRecord
+{
+    Time time;                           ///< when it fired
+    P4SwitchNetDevice::QueueTrace trace; ///< which one
+    P4QueueTraceInfo info;               ///< what it reported
+};
+
+/// Records a queue trace
+void
+RecordQueue(std::vector<QueueRecord>* records,
+            P4SwitchNetDevice::QueueTrace trace,
+            const P4QueueTraceInfo& info)
+{
+    records->push_back({Simulator::Now(), trace, info});
+}
+
 /**
  * \ingroup p4sim-tests
- * The queue schedulers of v1model and PSA switches
+ * The queue traces of a switch (QueueEnqueue, QueueDequeue, QueueDrop): the
+ * burst of SendBurst() into queues of 4 packets. Frame 0 leaves at once, four
+ * frames wait, and five are dropped: as they arrive, or (a PIFO with
+ * LargestRank) pushed out of the queue. Each packet that leaves or is pushed out
+ * entered before, with the same id and length, and its time in the queues is
+ * the time between the two traces; the receiver gets the frames that left, in
+ * their order; the backlog of the port follows the traces; the program pifo sees
+ * the same enq_qdepth and deq_qdepth as the traces.
+ */
+class QueueTracesTestCase : public TestCase
+{
+  public:
+    /**
+     * \param what the switch, for the name
+     * \param o the network
+     * \param queueId the queue of the frames (qid)
+     * \param depthsInMac the program writes enq_qdepth and deq_qdepth into the
+     *        source address (program pifo)
+     * \param pushOut the queues push packets out
+     */
+    QueueTracesTestCase(const std::string& what,
+                        const Options& o,
+                        uint32_t queueId,
+                        bool depthsInMac,
+                        bool pushOut)
+        : TestCase("Queue traces: " + what),
+          m_options(o),
+          m_queueId(queueId),
+          m_depthsInMac(depthsInMac),
+          m_pushOut(pushOut)
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        std::vector<Arrival> arrivals;
+        Options o = m_options;
+        o.queueSize = 4;
+        Network net = BuildNetwork(o, &arrivals);
+        std::vector<QueueRecord> records;
+        for (auto [name, trace] : {std::pair{"QueueEnqueue", P4SwitchNetDevice::QUEUE_ENQUEUE},
+                                   std::pair{"QueueDequeue", P4SwitchNetDevice::QUEUE_DEQUEUE},
+                                   std::pair{"QueueDrop", P4SwitchNetDevice::QUEUE_DROP}})
+        {
+            NS_TEST_ASSERT_MSG_EQ(net.sw->TraceConnectWithoutContext(
+                                      name,
+                                      MakeBoundCallback(&RecordQueue, &records, trace)),
+                                  true,
+                                  "No trace source " << name);
+        }
+        SendBurst(net);
+        Simulator::Stop(MilliSeconds(5));
+        Simulator::Run();
+
+        // The packets in the queues, by their id, and when they entered
+        std::map<std::pair<uint64_t, uint64_t>, QueueRecord> queued;
+        uint32_t entered = 0;
+        uint32_t left = 0;
+        uint32_t droppedArriving = 0;
+        uint32_t pushedOut = 0;
+        std::vector<uint32_t> leftKs;           // the frames that left, in their order
+        std::map<uint32_t, uint32_t> enqDepths; // frame -> queueDepth of QueueEnqueue
+        std::map<uint32_t, uint32_t> deqDepths; // frame -> queueDepth of QueueDequeue
+        for (const QueueRecord& r : records)
+        {
+            const P4QueueTraceInfo& i = r.info;
+            const uint32_t k = i.bytes - 214; // frame k has 214 + k bytes
+            NS_TEST_EXPECT_MSG_EQ(i.port, 1, "Frame " << k << ": the wrong port");
+            NS_TEST_EXPECT_MSG_LT(k, BURST_RANKS.size(), "A packet of " << i.bytes << " bytes");
+            const auto id = std::make_pair(i.packetId, i.copyId);
+            auto it = queued.find(id);
+            const bool wasQueued = it != queued.end();
+            switch (r.trace)
+            {
+            case P4SwitchNetDevice::QUEUE_ENQUEUE:
+                NS_TEST_EXPECT_MSG_EQ(wasQueued, false, "Frame " << k << " entered twice");
+                NS_TEST_EXPECT_MSG_EQ(i.sojourn, Time(0), "Frame " << k << ": time on entering");
+                queued[id] = r;
+                entered++;
+                enqDepths[k] = i.queueDepth;
+                break;
+            case P4SwitchNetDevice::QUEUE_DEQUEUE:
+                NS_TEST_EXPECT_MSG_EQ(wasQueued, true, "Frame " << k << " left, never entered");
+                if (wasQueued)
+                {
+                    NS_TEST_EXPECT_MSG_EQ(i.bytes, it->second.info.bytes, "Frame " << k);
+                    NS_TEST_EXPECT_MSG_EQ(i.sojourn,
+                                          r.time - it->second.time,
+                                          "Frame " << k << ": its time in the queues");
+                    queued.erase(it);
+                }
+                NS_TEST_EXPECT_MSG_EQ(i.queueId, m_queueId, "Frame " << k << ": its queue");
+                left++;
+                leftKs.push_back(k);
+                deqDepths[k] = i.queueDepth;
+                break;
+            case P4SwitchNetDevice::QUEUE_DROP:
+                NS_TEST_EXPECT_MSG_EQ(i.queueDepth, 0, "Frame " << k << " dropped");
+                if (wasQueued)
+                {
+                    // Pushed out of the queues by a smaller rank
+                    NS_TEST_EXPECT_MSG_EQ(i.bytes, it->second.info.bytes, "Frame " << k);
+                    NS_TEST_EXPECT_MSG_EQ(i.sojourn,
+                                          r.time - it->second.time,
+                                          "Frame " << k << ": its time until pushed out");
+                    NS_TEST_EXPECT_MSG_GT(i.sojourn, Time(0), "Frame " << k << " pushed out");
+                    queued.erase(it);
+                    pushedOut++;
+                }
+                else
+                {
+                    NS_TEST_EXPECT_MSG_EQ(i.sojourn, Time(0), "Frame " << k << " on arrival");
+                    droppedArriving++;
+                }
+                break;
+            }
+            NS_TEST_EXPECT_MSG_EQ(i.portBacklog,
+                                  queued.size(),
+                                  "Frame " << k << ": the backlog after trace " << r.trace);
+        }
+        NS_TEST_EXPECT_MSG_EQ(queued.size(), 0, "Packets that never left");
+        NS_TEST_EXPECT_MSG_EQ(entered + droppedArriving, 10, "Frames that entered the switch");
+        NS_TEST_EXPECT_MSG_EQ(left, 5, "Packets that left");
+        NS_TEST_EXPECT_MSG_EQ(droppedArriving + pushedOut, 5, "Packets dropped");
+        NS_TEST_EXPECT_MSG_EQ((pushedOut > 0), m_pushOut, "Packets pushed out: " << pushedOut);
+        NS_TEST_EXPECT_MSG_EQ(Str(leftKs),
+                              Str(FrameNumbers(arrivals)),
+                              "The receiver got other frames than those that left");
+        if (m_depthsInMac)
+        {
+            for (const Arrival& a : arrivals)
+            {
+                const uint32_t k = a.size - 214;
+                NS_TEST_EXPECT_MSG_EQ(enqDepths[k], a.enqDepth, "Frame " << k << ": enq_qdepth");
+                NS_TEST_EXPECT_MSG_EQ(deqDepths[k], a.deqDepth, "Frame " << k << ": deq_qdepth");
+            }
+        }
+        Simulator::Destroy();
+    }
+
+    Options m_options;  ///< the network
+    uint32_t m_queueId; ///< the queue of the frames
+    bool m_depthsInMac; ///< program pifo
+    bool m_pushOut;     ///< the queues push packets out
+};
+
+/// The options of a network with \p program on \p arch and \p scheduler
+Options
+TraceOptions(const std::string& program, uint32_t arch, const std::string& scheduler = "")
+{
+    Options o;
+    o.program = program;
+    o.arch = arch;
+    o.scheduler = scheduler;
+    return o;
+}
+
+/**
+ * \ingroup p4sim-tests
+ * The queue schedulers of v1model and PSA switches, and the queue traces
  */
 static class P4QueueSchedulerTestSuite : public TestSuite
 {
@@ -3662,5 +3846,34 @@ static class P4QueueSchedulerTestSuite : public TestSuite
         AddTestCase(new PifoTreeNodeTextTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new PifoTreeFlowTableTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new PsaPifoTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(
+            new QueueTracesTestCase("v1model, strict priority",
+                                    TraceOptions("pifo/pifo_v1model.json", P4SWITCH_ARCH_V1MODEL),
+                                    0,
+                                    true,
+                                    false),
+            P4SIM_TEST_QUICK);
+        AddTestCase(new QueueTracesTestCase(
+                        "v1model, a PIFO that pushes out the largest rank",
+                        TraceOptions("pifo/pifo_v1model.json", P4SWITCH_ARCH_V1MODEL, PIFO),
+                        0,
+                        true,
+                        true),
+                    P4SIM_TEST_QUICK);
+        // A PSA packet of priority 0 goes to the last of the 8 queues
+        AddTestCase(
+            new QueueTracesTestCase("PSA, strict priority",
+                                    TraceOptions("forward/forward_psa.json", P4SWITCH_ARCH_PSA),
+                                    7,
+                                    false,
+                                    false),
+            P4SIM_TEST_QUICK);
+        AddTestCase(
+            new QueueTracesTestCase("PNA",
+                                    TraceOptions("forward/forward_pna.json", P4NIC_ARCH_PNA),
+                                    0,
+                                    false,
+                                    false),
+            P4SIM_TEST_QUICK);
     }
 } g_p4QueueSchedulerTestSuite;

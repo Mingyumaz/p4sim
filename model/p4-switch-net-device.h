@@ -62,6 +62,34 @@ class P4BridgeChannel;
 
 /**
  * \ingroup p4sim
+ * What the queue traces of a switch (QueueEnqueue, QueueDequeue, QueueDrop)
+ * report about a packet in the output queues of a v1model or PSA switch, or of
+ * a PNA NIC
+ */
+struct P4QueueTraceInfo
+{
+    uint32_t port{0}; ///< the egress port
+    /// v1model and PSA: the packet's length when it entered the queues, the frame
+    /// as it entered the switch (standard_metadata.packet_length); PNA: the frame
+    /// as the program deparsed it
+    uint32_t bytes{0};
+    uint64_t packetId{0}; ///< BMv2's packet id: "<packetId>.<copyId>" in the
+    uint64_t copyId{0};   ///< pipeline log (BmLogLevel); together they name the packet
+    /// QueueEnqueue: the packets it found in its queue (enq_qdepth). QueueDequeue:
+    /// the packets left in its queue (deq_qdepth). QueueDrop: 0
+    uint32_t queueDepth{0};
+    /// QueueDequeue: its queue (qid: the priority of strict priority, the leaf
+    /// of a PIFO tree, 0 for a PIFO and PNA); else 0
+    uint32_t queueId{0};
+    /// The packets waiting for the port after the event, in all its queues
+    uint32_t portBacklog{0};
+    /// QueueDequeue and QueueDrop: its time in the queues (0 for a packet
+    /// dropped as it arrives); QueueEnqueue: 0
+    Time sojourn;
+};
+
+/**
+ * \ingroup p4sim
  *
  * \brief P4-programmable switch / NIC NetDevice.
  *
@@ -402,6 +430,36 @@ class P4SwitchNetDevice : public NetDevice
      */
     typedef void (*DigestTracedCallback)(const P4Digest& digest);
 
+    /// The queue traces, which NotifyQueue() fires
+    enum QueueTrace
+    {
+        QUEUE_ENQUEUE, //!< QueueEnqueue: a packet entered the output queues
+        QUEUE_DEQUEUE, //!< QueueDequeue: a packet left them for the egress
+        QUEUE_DROP,    //!< QueueDrop: the queues dropped a packet
+    };
+
+    /**
+     * \brief Whether a queue trace has a sink; the P4 core fills a
+     *        P4QueueTraceInfo only then
+     * \return true if QueueEnqueue, QueueDequeue or QueueDrop has a sink
+     */
+    bool HasQueueTraceSinks() const;
+
+    /**
+     * \brief Fire a queue trace (called by the P4 cores with output queues).
+     *        It fires at once, while the core works on the packet: a sink
+     *        must not change the switch or send a frame into it.
+     * \param trace the trace
+     * \param info the packet
+     */
+    void NotifyQueue(QueueTrace trace, const P4QueueTraceInfo& info);
+
+    /**
+     * TracedCallback signature for the queue traces
+     * \param [in] info the packet
+     */
+    typedef void (*QueueTracedCallback)(const P4QueueTraceInfo& info);
+
     /**
      * \brief Connect the P4 core's internal event trace to this device's
      *        public SwitchEvent trace source.
@@ -696,6 +754,11 @@ class P4SwitchNetDevice : public NetDevice
 
     /// The records of digest() in the P4 program (see NotifyDigest())
     TracedCallback<const P4Digest&> m_digestTrace;
+
+    /// The queue traces (see NotifyQueue())
+    TracedCallback<const P4QueueTraceInfo&> m_queueEnqueueTrace;
+    TracedCallback<const P4QueueTraceInfo&> m_queueDequeueTrace; ///< see NotifyQueue()
+    TracedCallback<const P4QueueTraceInfo&> m_queueDropTrace;    ///< see NotifyQueue()
 
     /**
      * A trace source that emulates a non-promiscuous protocol sniffer connected

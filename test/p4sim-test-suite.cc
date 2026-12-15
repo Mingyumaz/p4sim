@@ -6,9 +6,9 @@
  * manager, Thrift ports never collide, BmLogLevel controls the BMv2 pipeline log
  * (off by default), errors in a flow table are reported, and a switch runs
  * commands again during the simulation. WarnOnce() prints each warning once,
- * also from several threads at once. The switches have no ports, so no packet
- * is sent, and only those of the two flow-table test cases have a flow table
- * and so a Thrift server.
+ * also from several threads at once. The version macros agree. The switches have
+ * no ports, so no packet is sent, and only those of the two flow-table test
+ * cases have a flow table and so a Thrift server.
  */
 
 #include "ns3/core-module.h"
@@ -17,6 +17,7 @@
 #include "ns3/p4-switch-core.h"
 #include "ns3/p4-switch-net-device.h"
 #include "ns3/p4sim-ns3-compat.h"
+#include "ns3/p4sim-version.h"
 #include "ns3/test.h"
 
 #include <bm/bm_sim/dev_mgr.h>
@@ -671,6 +672,48 @@ class P4HelperAsciiThreadsTestCase : public P4TestCase
 
 /**
  * \ingroup p4sim-tests
+ * The version macros (ns3/p4sim-version.h): P4SIM_VERSION_STRING is
+ * "MAJOR.MINOR.PATCH", with "+dev" on main between releases, and
+ * P4SIM_VERSION_AT_LEAST() compares with the numbers.
+ */
+class P4VersionTestCase : public TestCase
+{
+  public:
+    P4VersionTestCase()
+        : TestCase("The version macros agree with each other")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        NS_TEST_EXPECT_MSG_EQ((P4SIM_VERSION_DEV == 0 || P4SIM_VERSION_DEV == 1),
+                              true,
+                              "P4SIM_VERSION_DEV is " << P4SIM_VERSION_DEV);
+        const std::string expected =
+            std::to_string(P4SIM_VERSION_MAJOR) + "." + std::to_string(P4SIM_VERSION_MINOR) + "." +
+            std::to_string(P4SIM_VERSION_PATCH) + (P4SIM_VERSION_DEV ? "+dev" : "");
+        NS_TEST_EXPECT_MSG_EQ(std::string(P4SIM_VERSION_STRING),
+                              expected,
+                              "P4SIM_VERSION_STRING does not match the numbers");
+        NS_TEST_EXPECT_MSG_EQ(
+            P4SIM_VERSION_AT_LEAST(P4SIM_VERSION_MAJOR, P4SIM_VERSION_MINOR, P4SIM_VERSION_PATCH),
+            true,
+            "The version itself");
+        NS_TEST_EXPECT_MSG_EQ(P4SIM_VERSION_AT_LEAST(P4SIM_VERSION_MAJOR,
+                                                     P4SIM_VERSION_MINOR,
+                                                     P4SIM_VERSION_PATCH + 1),
+                              false,
+                              "The next patch version");
+        NS_TEST_EXPECT_MSG_EQ(P4SIM_VERSION_AT_LEAST(P4SIM_VERSION_MAJOR + 1, 0, 0),
+                              false,
+                              "The next major version");
+        NS_TEST_EXPECT_MSG_EQ(P4SIM_VERSION_AT_LEAST(2, 4, 0), true, "Not before 2.4.0");
+    }
+};
+
+/**
+ * \ingroup p4sim-tests
  * Switch set-up tests.
  */
 class P4simTestSuite : public TestSuite
@@ -695,6 +738,7 @@ class P4simTestSuite : public TestSuite
         AddTestCase(new P4WarnOnceThreadsTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4HelperAsciiTestCase, P4SIM_TEST_QUICK);
         AddTestCase(new P4HelperAsciiThreadsTestCase, P4SIM_TEST_QUICK);
+        AddTestCase(new P4VersionTestCase, P4SIM_TEST_QUICK);
     }
 };
 

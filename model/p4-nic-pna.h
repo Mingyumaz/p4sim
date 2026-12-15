@@ -168,6 +168,9 @@ class P4PnaNic : public P4SwitchCore
         Ptr<Packet> packet; ///< the frame
         uint16_t protocol;  ///< its protocol, for SendNs3Packet()
         int addrIndex;      ///< index of its destination in m_destinationList
+        uint64_t packetId;  ///< BMv2's packet id, for the queue traces
+        uint64_t copyId;    ///< BMv2's copy id, for the queue traces
+        uint64_t entered;   ///< the switch's clock when it entered the queue (ns)
     };
 
     /**

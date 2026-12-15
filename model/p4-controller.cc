@@ -95,6 +95,13 @@ void P4Controller::HandleDigest(uint32_t index, const P4Digest &digest) {
 
 uint32_t P4Controller::GetN() { return m_connectedSwitches.size(); }
 
+Ptr<P4SwitchNetDevice> P4Controller::GetSwitch(uint32_t index) const {
+  if (index >= m_connectedSwitches.size()) {
+    return Ptr<P4SwitchNetDevice>();
+  }
+  return m_connectedSwitches[index];
+}
+
 void P4Controller::ConnectToSwitchEvents(uint32_t index) {
   if (index >= m_connectedSwitches.size()) {
     NS_LOG_WARN("Invalid switch index " << index);

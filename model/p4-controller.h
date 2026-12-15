@@ -29,6 +29,16 @@ namespace ns3 {
  * program swap and mirroring functions work on switches of every architecture
  * (v1model, PSA, PNA and the pipeline core), through P4RuntimeApi. The digests
  * of the switches reach the callback set with SetDigestCallback().
+ *
+ * The functions that read (ReadCounter(), PrintFlowEntries(), ...) log what they
+ * read. To use the values in the simulation, read them through P4RuntimeApi,
+ * whose functions return them:
+ *
+ * @code
+ * P4RuntimeApi api(*controller->GetSwitch(0)->GetCore());
+ * bm::MatchTableAbstract::counter_value_t bytes, packets;
+ * api.ReadCounter("MyIngress.hits", 3, &bytes, &packets);
+ * @endcode
  */
 class P4Controller : public Object {
 public:
@@ -82,6 +92,13 @@ public:
    * @brief Gives the count of the p4 switches registered with the controller
    */
   uint32_t GetN();
+
+  /**
+   * @brief A registered switch, by its index (RegisterSwitch())
+   * @param index the index
+   * @return the switch, or null if no switch has this index
+   */
+  Ptr<P4SwitchNetDevice> GetSwitch(uint32_t index) const;
 
   /**
    * @brief View flow table information for all P4 switches managed by the

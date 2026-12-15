@@ -434,23 +434,7 @@ P4CorePsa::EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet
         }
     }
 
-    std::unique_ptr<bm::Packet> pushedOut;
-    if (!m_queueScheduler->Enqueue(egress_port, meta, packet, &pushedOut) || pushedOut)
-    {
-        // A full queue dropped the packet, or a queued one: the switch may hold
-        // no packet now
-        NS_LOG_DEBUG("PSA port " << egress_port << ": the output queues dropped a packet");
-        pushedOut.reset();
-        packet.reset();
-        CheckPendingSwap();
-    }
-    else
-    {
-        NS_LOG_DEBUG("PSA packet enqueued, Port: " << egress_port << ", Priority: " << priority);
-    }
-
-    // Event-driven scheduler: trigger a dequeue attempt for this port.
-    ScheduleEgressIfNeeded(egress_port);
+    QueuePacket(egress_port, meta, std::move(packet));
 }
 
 bool

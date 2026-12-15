@@ -17,6 +17,11 @@ full-duplex `SwitchedEthernetChannel`. A switch can also have bridge ports
 - **`SwitchedEthernetHostDevice`** (on each host) is a plain Ethernet NIC. It adds
   the Ethernet header, puts the frames on the channel one at a time from its
   transmit queue, and passes received payloads up to the IP stack.
+  Without IP, ns-3's packet sockets (`PacketSocketHelper`) send and receive
+  raw frames through it, for headers of your own: the socket gives the
+  EtherType, and the payload follows the Ethernet header unchanged (set the
+  protocol of a receiving `PacketSocketAddress`, 0 for every EtherType; its
+  constructor leaves it unset).
   `SwitchedEthernetHelper` creates it. It cannot be a bridge port of a switch
   (`AddBridgePort()` refuses it): a switch connects to a `SwitchedEthernetChannel`
   with `Attach()`.
@@ -412,6 +417,47 @@ calls `Wake(port)`, and the switch asks it again when the port's next packet
 may leave. When the switch is destroyed it disposes its scheduler, which frees
 its packets: a scheduler kept with `GetQueueScheduler()` still gives its
 counters (`GetDrops()`), but holds no packet.
+
+### Queue traces
+
+Three trace sources of `P4SwitchNetDevice` follow the packets through the
+output queues of a v1model or PSA switch, with any scheduler, and of a PNA NIC:
+
+| Trace source | Fires when |
+|---|---|
+| `QueueEnqueue` | a packet enters the queues of its port |
+| `QueueDequeue` | a packet leaves them for the egress pipeline (PNA: for the port) |
+| `QueueDrop` | the queues drop a packet: a full queue the arriving one, a PIFO with `DropPolicy=LargestRank` a queued one |
+
+Each reports a `P4QueueTraceInfo`: the port; the packet's length (v1model and
+PSA: as it entered the switch, `packet_length`; PNA: the deparsed frame); its
+BMv2 id (`packetId` and `copyId`, the `<packetId>.<copyId>` of the pipeline
+log), which pairs a packet's `QueueEnqueue` with its `QueueDequeue` or
+`QueueDrop`; the packets it found in its queue (`QueueEnqueue`, as `enq_qdepth`)
+or left there (`QueueDequeue`, as `deq_qdepth`); its queue (`QueueDequeue`, as
+`qid`: the priority queue, the leaf of a PIFO tree, 0 for a PIFO and for PNA);
+the packets of the port after the event, in all its queues; and its time in the
+queues (`QueueDequeue`, and `QueueDrop` of a queued packet). When a packet
+pushes a queued one out, `QueueDrop` of the queued packet fires first, then
+`QueueEnqueue` of the arriving one. A sink that prints each packet that leaves:
+
+```cpp
+void
+Dequeued(const P4QueueTraceInfo& info)
+{
+    std::cout << Simulator::Now().GetNanoSeconds() << " port " << info.port << " waited "
+              << info.sojourn.GetNanoSeconds() << " ns, " << info.portBacklog << " left\n";
+}
+
+p4Device->TraceConnectWithoutContext("QueueDequeue", MakeCallback(&Dequeued));
+```
+
+The traces fire at once, while the switch works on the packet: a sink must not
+change the switch or send a frame into it (schedule an event for that). Under
+Unison, a sink runs in the thread of its switch's system. The traces cost
+nothing while they have no sink. The VOQ + fabric traffic manager
+(`EnableVoqFabric`) has trace sources of its own (`VoqEnqueue` and the like,
+[traffic-manager.md](traffic-manager.md)), and the pipeline core has no queues.
 
 ### PIFOs: programmable scheduling
 

@@ -19,6 +19,9 @@
  * nodes of two systems stops the simulation when its devices are initialized,
  * between two hosts and between two switches (each case in a child process,
  * which the abort ends). Nodes of one system run, also of a system other than 0.
+ *
+ * A host sends and receives raw frames through ns-3's packet sockets, as a
+ * traffic generator of its own headers does.
  */
 
 #include "run-in-child.h"
@@ -506,6 +509,117 @@ class NicSendTestCase : public TestCase
     }
 };
 
+/// A frame that a packet socket received: its EtherType and its bytes after the
+/// Ethernet header
+using RawFrame = std::pair<uint16_t, std::vector<uint8_t>>;
+
+/// Reads the frames that a packet socket received
+void
+ReceiveRaw(std::vector<RawFrame>* frames, Ptr<Socket> socket)
+{
+    Address from;
+    while (Ptr<Packet> packet = socket->RecvFrom(from))
+    {
+        std::vector<uint8_t> bytes(packet->GetSize());
+        packet->CopyData(bytes.data(), bytes.size());
+        frames->emplace_back(PacketSocketAddress::ConvertFrom(from).GetProtocol(), bytes);
+    }
+}
+
+/// Raw frames through packet sockets, as a traffic generator sends them: host 0
+/// sends a frame with EtherType 0x88b5 and one with 0x8100, whose bytes hold a
+/// VLAN tag, the inner EtherType 0x88b6 and a header of the generator's own.
+/// Host 1 gets each one on the packet socket of its EtherType, with the bytes
+/// as they were sent: everything after the outer EtherType is the generator's.
+class HostPacketSocketTestCase : public TestCase
+{
+  public:
+    HostPacketSocketTestCase()
+        : TestCase("A host sends and receives raw frames through packet sockets")
+    {
+    }
+
+  private:
+    void DoTeardown() override
+    {
+        Simulator::Destroy();
+    }
+
+    void DoRun() override
+    {
+        Ptr<SwitchedEthernetChannel> channel = CreateObject<SwitchedEthernetChannel>();
+        Ptr<Node> nodes[2];
+        Ptr<SwitchedEthernetHostDevice> hosts[2];
+        PacketSocketHelper packetSockets;
+        for (uint32_t i = 0; i < 2; i++)
+        {
+            nodes[i] = CreateObject<Node>();
+            hosts[i] = CreateObject<SwitchedEthernetHostDevice>();
+            hosts[i]->SetAddress(Mac48Address::Allocate());
+            nodes[i]->AddDevice(hosts[i]);
+            hosts[i]->Attach(channel);
+            packetSockets.Install(nodes[i]);
+        }
+
+        // 50 bytes each, more than the 46 of a minimum frame, so that no padding
+        // could add any
+        std::vector<RawFrame> sent = {
+            {0x88b5, {0xde, 0xad, 0xbe, 0xef}},
+            {0x8100, {0x20, 0x07, 0x88, 0xb6, 0xca, 0xfe, 0x00, 0x2a}}}; // TCI, inner type, header
+        for (RawFrame& frame : sent)
+        {
+            while (frame.second.size() < 50)
+            {
+                frame.second.push_back(static_cast<uint8_t>(frame.second.size()));
+            }
+        }
+        std::vector<RawFrame> received;
+        std::vector<Ptr<Socket>> sockets; // the node keeps no reference to them
+        for (const RawFrame& frame : sent)
+        {
+            Ptr<Socket> socket = Socket::CreateSocket(nodes[1], PacketSocketFactory::GetTypeId());
+            sockets.push_back(socket);
+            PacketSocketAddress local;
+            local.SetSingleDevice(hosts[1]->GetIfIndex());
+            local.SetProtocol(frame.first);
+            NS_TEST_ASSERT_MSG_EQ(socket->Bind(local), 0, "Bind 0x" << std::hex << frame.first);
+            socket->SetRecvCallback(MakeBoundCallback(&ReceiveRaw, &received));
+        }
+
+        Ptr<Socket> sender = Socket::CreateSocket(nodes[0], PacketSocketFactory::GetTypeId());
+        NS_TEST_ASSERT_MSG_EQ(sender->Bind(), 0, "Bind the sender");
+        std::vector<int> results;
+        Simulator::Schedule(MicroSeconds(1), [&]() {
+            for (const RawFrame& frame : sent)
+            {
+                PacketSocketAddress to;
+                to.SetSingleDevice(hosts[0]->GetIfIndex());
+                to.SetPhysicalAddress(hosts[1]->GetAddress());
+                to.SetProtocol(frame.first);
+                Ptr<Packet> packet = Create<Packet>(frame.second.data(), frame.second.size());
+                results.push_back(sender->SendTo(packet, 0, to));
+            }
+        });
+        Simulator::Run();
+
+        NS_TEST_ASSERT_MSG_EQ(results.size(), sent.size(), "Calls of SendTo()");
+        for (size_t i = 0; i < sent.size(); i++)
+        {
+            NS_TEST_EXPECT_MSG_EQ(results[i],
+                                  static_cast<int>(sent[i].second.size()),
+                                  "SendTo() of frame " << i);
+        }
+        NS_TEST_ASSERT_MSG_EQ(received.size(), sent.size(), "Received frames");
+        for (size_t i = 0; i < sent.size(); i++)
+        {
+            NS_TEST_EXPECT_MSG_EQ(received[i].first, sent[i].first, "EtherType of frame " << i);
+            NS_TEST_EXPECT_MSG_EQ((received[i].second == sent[i].second),
+                                  true,
+                                  "Bytes of frame " << i);
+        }
+    }
+};
+
 static class SwitchedEthernetHostTestSuite : public TestSuite
 {
   public:
@@ -517,6 +631,7 @@ static class SwitchedEthernetHostTestSuite : public TestSuite
         AddTestCase(new HostDetachTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new HostPromiscuousTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new NicSendTestCase(), P4SIM_TEST_QUICK);
+        AddTestCase(new HostPacketSocketTestCase(), P4SIM_TEST_QUICK);
         AddTestCase(new HostExactRateTestCase(""), P4SIM_TEST_QUICK);
         AddTestCase(new HostExactRateTestCase("100Gbps"), P4SIM_TEST_QUICK);
         AddTestCase(new HostExactRateTestCase("400Gbps"), P4SIM_TEST_QUICK);
