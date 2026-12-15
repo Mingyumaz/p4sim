@@ -25,6 +25,7 @@
 #include "ns3/p4-switch-net-device.h"
 #include "ns3/p4-traffic-manager.h"
 #include "ns3/p4sim-ns3-compat.h"
+#include "ns3/register-access-v1model.h"
 #include "ns3/simulator.h"
 #include "ns3/switched-ethernet-channel.h"
 
@@ -108,6 +109,91 @@ P4QueuedCore::CancelPortEvents()
         Simulator::Cancel(kv.second.txCompleteEvent);
         Simulator::Cancel(kv.second.bufferEvent);
     }
+}
+
+namespace
+{
+
+/// What the queue traces report about \p packet of \p port, as far as the
+/// packet tells it: its length, its id, and its time in the queues until \p now
+/// if it entered them (else 0)
+P4QueueTraceInfo
+QueueTraceInfo(uint32_t port, bm::Packet& packet, uint64_t now, bool queued)
+{
+    P4QueueTraceInfo info;
+    info.port = port;
+    info.bytes = static_cast<uint32_t>(packet.get_register(RegisterAccess::PACKET_LENGTH_REG_IDX));
+    info.packetId = packet.get_packet_id();
+    info.copyId = packet.get_copy_id();
+    if (queued)
+    {
+        info.sojourn =
+            NanoSeconds(now - packet.get_register(RegisterAccess::QUEUE_ENTRY_TIME_REG_IDX));
+    }
+    return info;
+}
+
+} // namespace
+
+void
+P4QueuedCore::QueuePacket(uint32_t port,
+                          const P4QueueMetadata& meta,
+                          std::unique_ptr<bm::Packet>&& packet)
+{
+    const uint64_t now = meta.timestamp; // the switch's clock now
+    packet->set_register(RegisterAccess::QUEUE_ENTRY_TIME_REG_IDX, now);
+
+    // The queue traces cost nothing unless they have a sink
+    const bool traced = m_switchNetDevice && m_switchNetDevice->HasQueueTraceSinks();
+    P4QueueTraceInfo arriving;
+    if (traced)
+    {
+        arriving = QueueTraceInfo(port, *packet, now, false);
+        arriving.queueDepth = static_cast<uint32_t>(m_queueScheduler->GetEnqueueDepth(port, meta));
+    }
+
+    std::unique_ptr<bm::Packet> pushedOut;
+    const bool queued = m_queueScheduler->Enqueue(port, meta, packet, &pushedOut);
+    if (traced)
+    {
+        const auto backlog = static_cast<uint32_t>(m_queueScheduler->GetSize(port));
+        if (!queued)
+        {
+            arriving.queueDepth = 0;
+            arriving.portBacklog = backlog;
+            m_switchNetDevice->NotifyQueue(P4SwitchNetDevice::QUEUE_DROP, arriving);
+        }
+        else
+        {
+            if (pushedOut)
+            {
+                // The queued packet left, then the arriving one entered
+                P4QueueTraceInfo dropped = QueueTraceInfo(port, *pushedOut, now, true);
+                dropped.portBacklog = backlog - 1;
+                m_switchNetDevice->NotifyQueue(P4SwitchNetDevice::QUEUE_DROP, dropped);
+            }
+            arriving.portBacklog = backlog;
+            m_switchNetDevice->NotifyQueue(P4SwitchNetDevice::QUEUE_ENQUEUE, arriving);
+        }
+    }
+
+    if (!queued || pushedOut)
+    {
+        // A full queue dropped the packet, or a queued one: the switch may hold
+        // no packet now
+        NS_LOG_DEBUG("Port " << port << ": the output queues dropped a packet");
+        pushedOut.reset();
+        packet.reset();
+        CheckPendingSwap();
+    }
+    else
+    {
+        NS_LOG_DEBUG("Port " << port << ": packet queued, priority " << meta.priority);
+    }
+
+    // Event-driven scheduler: trigger a dequeue attempt for this port if it is
+    // currently idle and no event is already pending.
+    ScheduleEgressIfNeeded(port);
 }
 
 bool
@@ -224,6 +310,15 @@ P4QueuedCore::EventDrivenEgressDequeue(uint32_t port)
                 Simulator::ScheduleNow(&P4QueuedCore::EventDrivenEgressDequeue, this, port);
         }
         return;
+    }
+
+    if (m_switchNetDevice && m_switchNetDevice->HasQueueTraceSinks())
+    {
+        P4QueueTraceInfo dequeued = QueueTraceInfo(port, *bm_packet, GetTimeStamp(), true);
+        dequeued.queueDepth = static_cast<uint32_t>(info.depth);
+        dequeued.queueId = info.queueId;
+        dequeued.portBacklog = static_cast<uint32_t>(m_queueScheduler->GetSize(port));
+        m_switchNetDevice->NotifyQueue(P4SwitchNetDevice::QUEUE_DEQUEUE, dequeued);
     }
 
     ProcessEgress(out_port, std::move(bm_packet), info);

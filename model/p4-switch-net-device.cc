@@ -362,6 +362,23 @@ P4SwitchNetDevice::GetTypeId()
                             "ingress of the packet, at that time",
                             MakeTraceSourceAccessor(&P4SwitchNetDevice::m_digestTrace),
                             "ns3::P4SwitchNetDevice::DigestTracedCallback")
+
+            .AddTraceSource("QueueEnqueue",
+                            "A packet entered the output queues of a port (v1model and PSA "
+                            "without EnableVoqFabric, PNA): its port, length, BMv2 id, the packets "
+                            "it found in its queue and the packets of the port",
+                            MakeTraceSourceAccessor(&P4SwitchNetDevice::m_queueEnqueueTrace),
+                            "ns3::P4SwitchNetDevice::QueueTracedCallback")
+            .AddTraceSource("QueueDequeue",
+                            "A packet left the output queues for the egress: as QueueEnqueue, "
+                            "with its queue, the packets left there and its time in the queues",
+                            MakeTraceSourceAccessor(&P4SwitchNetDevice::m_queueDequeueTrace),
+                            "ns3::P4SwitchNetDevice::QueueTracedCallback")
+            .AddTraceSource("QueueDrop",
+                            "The output queues dropped a packet: a full queue the arriving one, "
+                            "or a PIFO a queued one with a larger rank",
+                            MakeTraceSourceAccessor(&P4SwitchNetDevice::m_queueDropTrace),
+                            "ns3::P4SwitchNetDevice::QueueTracedCallback")
             //
             // Trace sources designed to simulate a packet sniffer facility (tcpdump).
             //
@@ -1576,6 +1593,30 @@ P4SwitchNetDevice::FireDigest(const P4Digest& digest)
 {
     NS_LOG_FUNCTION(this << digest.listId);
     m_digestTrace(digest);
+}
+
+bool
+P4SwitchNetDevice::HasQueueTraceSinks() const
+{
+    return !m_queueEnqueueTrace.IsEmpty() || !m_queueDequeueTrace.IsEmpty() ||
+           !m_queueDropTrace.IsEmpty();
+}
+
+void
+P4SwitchNetDevice::NotifyQueue(QueueTrace trace, const P4QueueTraceInfo& info)
+{
+    switch (trace)
+    {
+    case QUEUE_ENQUEUE:
+        m_queueEnqueueTrace(info);
+        break;
+    case QUEUE_DEQUEUE:
+        m_queueDequeueTrace(info);
+        break;
+    case QUEUE_DROP:
+        m_queueDropTrace(info);
+        break;
+    }
 }
 
 void

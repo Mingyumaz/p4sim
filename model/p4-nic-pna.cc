@@ -288,16 +288,45 @@ P4PnaNic::EnqueueNow(uint32_t egress_port, std::unique_ptr<bm::Packet>&& packet)
     // Queue the frame for its port. The device sends one frame at a time and
     // reports the end of each one through PortTxComplete().
     auto& pstate = m_portTxState[egress_port];
+    const bool traced = m_switchNetDevice && m_switchNetDevice->HasQueueTraceSinks();
     if (pstate.queue.size() >= m_queueBufferSize)
     {
         NS_LOG_WARN("PNA port " << egress_port << ": output queue full, packet dropped");
+        if (traced)
+        {
+            P4QueueTraceInfo dropped;
+            dropped.port = egress_port;
+            dropped.bytes = static_cast<uint32_t>(packet->get_data_size());
+            dropped.packetId = packet->get_packet_id();
+            dropped.copyId = packet->get_copy_id();
+            dropped.portBacklog = static_cast<uint32_t>(pstate.queue.size());
+            m_switchNetDevice->NotifyQueue(P4SwitchNetDevice::QUEUE_DROP, dropped);
+        }
         packet.reset();
         CheckPendingSwap(); // the NIC may hold no packet now
         return;
     }
     uint16_t protocol = RegisterAccess::get_ns_protocol(packet.get());
     int addr_index = RegisterAccess::get_ns_address(packet.get());
-    pstate.queue.push_back({this->ConvertToNs3Packet(std::move(packet)), protocol, addr_index});
+    const uint64_t packetId = packet->get_packet_id();
+    const uint64_t copyId = packet->get_copy_id();
+    pstate.queue.push_back({this->ConvertToNs3Packet(std::move(packet)),
+                            protocol,
+                            addr_index,
+                            packetId,
+                            copyId,
+                            GetTimeStamp()});
+    if (traced)
+    {
+        P4QueueTraceInfo queued;
+        queued.port = egress_port;
+        queued.bytes = pstate.queue.back().packet->GetSize();
+        queued.packetId = packetId;
+        queued.copyId = copyId;
+        queued.queueDepth = static_cast<uint32_t>(pstate.queue.size() - 1);
+        queued.portBacklog = static_cast<uint32_t>(pstate.queue.size());
+        m_switchNetDevice->NotifyQueue(P4SwitchNetDevice::QUEUE_ENQUEUE, queued);
+    }
     ScheduleTxIfNeeded(egress_port);
 }
 
@@ -317,6 +346,18 @@ P4PnaNic::ScheduleTxIfNeeded(uint32_t port)
     }
     QueuedFrame frame = std::move(pstate.queue.front());
     pstate.queue.pop_front();
+    if (m_switchNetDevice->HasQueueTraceSinks())
+    {
+        P4QueueTraceInfo dequeued;
+        dequeued.port = port;
+        dequeued.bytes = frame.packet->GetSize();
+        dequeued.packetId = frame.packetId;
+        dequeued.copyId = frame.copyId;
+        dequeued.queueDepth = static_cast<uint32_t>(pstate.queue.size());
+        dequeued.portBacklog = static_cast<uint32_t>(pstate.queue.size());
+        dequeued.sojourn = NanoSeconds(GetTimeStamp() - frame.entered);
+        m_switchNetDevice->NotifyQueue(P4SwitchNetDevice::QUEUE_DEQUEUE, dequeued);
+    }
     CheckPendingSwap(); // the last queued frame may leave the NIC now
     pstate.busy = true;
 

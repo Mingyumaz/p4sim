@@ -447,8 +447,10 @@ Output
   prefix) under Unison.
 * **Trace sources** of ``P4SwitchNetDevice`` -- ``MacTx``, ``MacTxDrop``,
   ``MacRx``, ``MacRxDrop`` (full input buffer), ``Sniffer``,
-  ``PromiscSniffer``, ``SwitchEvent`` and ``Digest`` (the records of
-  ``digest()``).
+  ``PromiscSniffer``, ``SwitchEvent``, ``Digest`` (the records of
+  ``digest()``), and ``QueueEnqueue``, ``QueueDequeue`` and ``QueueDrop``
+  (the packets in the output queues, with their time in the queues,
+  ``doc/switch.md``).
 * **Version** -- ``ns3/p4sim-version.h`` gives the version of P4sim
   (``P4SIM_VERSION_STRING``, ``P4SIM_VERSION_AT_LEAST()``), for code that
   builds on P4sim.
@@ -543,7 +545,7 @@ Troubleshooting
 Validation
 **********
 
-The module has 24 test suites with 381 test cases, from unit tests of
+The module has 24 test suites with 385 test cases, from unit tests of
 single classes to packet tests that send frames through a switch and check the
 frames that leave it (``p4-packet``, with test files in the format of p4c's
 STF).  Among them:

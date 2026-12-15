@@ -131,6 +131,19 @@ class P4QueuedCore : public P4SwitchCore
     void CancelPortEvents();
 
     /**
+     * @brief Put a packet that leaves the ingress into the output queues of
+     * \p port, and let the port take it if it is free. A packet that the
+     * queues drop, or one that they push out, is freed. Fires the queue
+     * traces of the switch (QueueEnqueue, QueueDrop).
+     * @param port the egress port
+     * @param meta what the queue scheduler needs to know about the packet
+     * @param packet the packet
+     */
+    void QueuePacket(uint32_t port,
+                     const P4QueueMetadata& meta,
+                     std::unique_ptr<bm::Packet>&& packet);
+
+    /**
      * @brief The egress pipeline dropped or recirculated a packet of \p port:
      * nothing goes to the port, which may take its next packet.
      */

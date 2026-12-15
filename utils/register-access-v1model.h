@@ -61,6 +61,11 @@
  * | 0        | —                  | —                | —                   | packet_length                |
  * | 1        | resubmit_flag      | lf_field_list    | clone_field_list    | clone_mirror_session_id      |
  * | 2        | (unused)           | **ns_address**   | **ns_protocol**     | recirculate_flag             |
+ * | 3        | **queue_entry_time** (all 64 bits)                                                    |
+ *
+ * Register 3 holds the switch's clock (nanoseconds, P4ProgramCore::GetTimeStamp())
+ * when a packet of a v1model or PSA switch entered the output queues; the queue
+ * traces of P4SwitchNetDevice give its time in the queues from it.
  *
  * ### Lifecycle
  *
@@ -82,6 +87,9 @@ class RegisterAccess
   public:
     // ── Register 0: packet length ──────────────────────────────────────
     static constexpr int PACKET_LENGTH_REG_IDX = 0;
+
+    // ── Register 3: when the packet entered the output queues ─────────
+    static constexpr int QUEUE_ENTRY_TIME_REG_IDX = 3;
 
     // ── Register 1: BMv2 internal flags (from upstream simple_switch) ──
     static constexpr int CLONE_MIRROR_SESSION_ID_REG_IDX = 1;
