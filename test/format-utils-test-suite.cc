@@ -18,212 +18,90 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <type_traits>
+#include <utility>
 
 namespace ns3 {
 
 NS_LOG_COMPONENT_DEFINE ("P4FormatUtilsTest");
 
-/**
- * @brief TestCase for testing format-utils.h functions
- */
+namespace {
+
+// Keep the call dependent on Args so a deleted overload causes substitution
+// failure. Restoring even a declaration makes the corresponding assertion fail.
+template <typename, template <typename...> class Call, typename... Args>
+constexpr bool canCall = false;
+
+template <template <typename...> class Call, typename... Args>
+constexpr bool canCall<std::void_t<Call<Args...>>, Call, Args...> = true;
+
+template <typename... Args>
+using IntToStrCall = decltype (IntToStr (std::declval<Args> ()...));
+template <typename... Args>
+using StrToIntCall = decltype (StrToInt (std::declval<Args> ()...));
+template <typename... Args>
+using StrToDoubleCall = decltype (StrToDouble (std::declval<Args> ()...));
+template <typename... Args>
+using HexCharToIntCall = decltype (HexCharToInt (std::declval<Args> ()...));
+template <typename... Args>
+using HexStrToBytesCall = decltype (HexStrToBytes (std::declval<Args> ()...));
+template <typename... Args>
+using IpStrToBytesCall = decltype (IpStrToBytes (std::declval<Args> ()...));
+template <typename... Args>
+using IntToBytesCall = decltype (IntToBytes (std::declval<Args> ()...));
+template <typename... Args>
+using ParseParamCall = decltype (ParseParam (std::declval<Args> ()...));
+
+static_assert (!canCall<void, IntToStrCall, int>);
+static_assert (!canCall<void, StrToIntCall, const std::string &>);
+static_assert (!canCall<void, StrToDoubleCall, const std::string &>);
+static_assert (!canCall<void, HexCharToIntCall, char>);
+static_assert (!canCall<void, HexStrToBytesCall, const std::string &>);
+static_assert (!canCall<void, HexStrToBytesCall, const std::string &, unsigned int>);
+static_assert (!canCall<void, IpStrToBytesCall, const std::string &>);
+static_assert (!canCall<void, IpStrToBytesCall, const std::string &, unsigned int>);
+static_assert (!canCall<void, IntToBytesCall, const std::string &, int>);
+static_assert (!canCall<void, ParseParamCall, std::string &, unsigned int>);
+
+// Positive controls for the same check.
+template <typename... Args>
+using UintToStringCall = decltype (UintToString (std::declval<Args> ()...));
+template <typename... Args>
+using Uint32IpToHexCall = decltype (Uint32IpToHex (std::declval<Args> ()...));
+
+static_assert (canCall<void, UintToStringCall, unsigned int>);
+static_assert (canCall<void, Uint32IpToHexCall, unsigned int>);
+
+static_assert (std::is_same_v<decltype (getTickCount ()), uint64_t>);
+static_assert (std::is_same_v<decltype (GetP4SimDir ()), std::string>);
+static_assert (std::is_same_v<decltype (GetP4ExamplePath ()), std::string>);
+static_assert (std::is_same_v<decltype (GetP4TestPath ()), std::string>);
+
+} // namespace
+
 class FormatUtilsTestCase : public TestCase
 {
 public:
-  FormatUtilsTestCase ();
-  virtual ~FormatUtilsTestCase ();
+  FormatUtilsTestCase ()
+      : TestCase ("Unsigned decimal and hexadecimal IPv4 formatting")
+  {
+  }
 
 private:
-  virtual void DoRun () override;
+  void
+  DoRun () override
+  {
+    NS_TEST_EXPECT_MSG_EQ (UintToString (0), "0", "Zero needs one digit");
+    NS_TEST_EXPECT_MSG_EQ (UintToString (12345), "12345", "Expected decimal digits");
+    NS_TEST_EXPECT_MSG_EQ (UintToString (UINT_MAX), std::to_string (UINT_MAX),
+                           "The largest unsigned int must stay unsigned");
 
-  // Helper functions for assertions
-  void TestIntToStr ();
-  void TestStrToInt ();
-  void TestStrToDouble ();
-  void TestHexCharToInt ();
-  void TestHexStrToBytes ();
-  void TestIpStrToBytes ();
-  void TestUint32IpToHex ();
-  void TestIntToBytes ();
+    NS_TEST_EXPECT_MSG_EQ (Uint32IpToHex (0), "0x00000000", "Zero needs eight digits");
+    NS_TEST_EXPECT_MSG_EQ (Uint32IpToHex (167837697), "0x0a010001", "Address 10.1.0.1");
+    NS_TEST_EXPECT_MSG_EQ (Uint32IpToHex (0xabcdef01), "0xabcdef01", "Expected lowercase hex");
+    NS_TEST_EXPECT_MSG_EQ (Uint32IpToHex (0xffffffff), "0xffffffff", "Address 255.255.255.255");
+  }
 };
-
-// Constructor
-FormatUtilsTestCase::FormatUtilsTestCase ()
-    : TestCase ("FormatUtils TestCase") // Test case description
-{
-}
-
-// Destructor
-FormatUtilsTestCase::~FormatUtilsTestCase ()
-{
-}
-
-// Test runner
-void
-FormatUtilsTestCase::DoRun ()
-{
-  TestIntToStr ();
-  TestStrToInt ();
-  TestStrToDouble ();
-  TestHexCharToInt ();
-  TestHexStrToBytes ();
-  TestIpStrToBytes ();
-  TestUint32IpToHex ();
-  TestIntToBytes ();
-}
-
-/**
- * @brief Test IntToStr function
- */
-void
-FormatUtilsTestCase::TestIntToStr ()
-{
-  // Test normal positive integers
-  char *result = IntToStr (12345);
-  NS_TEST_ASSERT_MSG_EQ (std::string (result), "12345", "IntToStr failed for positive numbers");
-  delete[] result;
-
-  // Test normal negative integers
-  result = IntToStr (-6789);
-  NS_TEST_ASSERT_MSG_EQ (std::string (result), "-6789", "IntToStr failed for negative numbers");
-  delete[] result;
-
-  // Test zero
-  result = IntToStr (0);
-  NS_TEST_ASSERT_MSG_EQ (std::string (result), "0", "IntToStr failed for zero");
-  delete[] result;
-
-  // Test maximum positive integer
-  result = IntToStr (INT_MAX);
-  NS_TEST_ASSERT_MSG_EQ (std::string (result), std::to_string (INT_MAX),
-                         "IntToStr failed for INT_MAX");
-  delete[] result;
-
-  // Test for minimum negative integer
-  result = IntToStr (INT_MIN);
-  NS_TEST_ASSERT_MSG_EQ (std::string (result), std::to_string (INT_MIN),
-                         "IntToStr failed for INT_MIN");
-  delete[] result;
-
-  // Test for single positive digit
-  result = IntToStr (7);
-  NS_TEST_ASSERT_MSG_EQ (std::string (result), "7",
-                         "IntToStr failed for single digit positive number");
-  delete[] result;
-
-  // Test for single negative digit
-  result = IntToStr (-3);
-  NS_TEST_ASSERT_MSG_EQ (std::string (result), "-3",
-                         "IntToStr failed for single digit negative number");
-  delete[] result;
-
-  // Test for negative numbers close to zero
-  result = IntToStr (-1);
-  NS_TEST_ASSERT_MSG_EQ (std::string (result), "-1", "IntToStr failed for negative one");
-  delete[] result;
-
-  // Test for positive numbers close to zero
-  result = IntToStr (1);
-  NS_TEST_ASSERT_MSG_EQ (std::string (result), "1", "IntToStr failed for positive one");
-  delete[] result;
-}
-
-/**
- * @brief Test StrToInt function
- */
-void
-FormatUtilsTestCase::TestStrToInt ()
-{
-  NS_TEST_ASSERT_MSG_EQ (StrToInt ("12345"), 12345u, "StrToInt failed for decimal numbers");
-  NS_TEST_ASSERT_MSG_EQ (StrToInt ("0x1a2b"), 6699u, "StrToInt failed for hexadecimal numbers");
-  NS_TEST_ASSERT_MSG_EQ (StrToInt ("0b1101"), 13u, "StrToInt failed for binary numbers");
-
-  NS_TEST_ASSERT_MSG_EQ (StrToInt ("0"), 0u, "StrToInt failed for zero");
-}
-
-/**
- * @brief Test StrToDouble function
- */
-void
-FormatUtilsTestCase::TestStrToDouble ()
-{
-  NS_TEST_ASSERT_MSG_EQ_TOL (StrToDouble ("12.34"), 12.34, 1e-6,
-                             "StrToDouble failed for decimal values");
-  NS_TEST_ASSERT_MSG_EQ_TOL (StrToDouble ("0.00123"), 0.00123, 1e-6,
-                             "StrToDouble failed for small decimal values");
-}
-
-/**
- * @brief Test HexCharToInt function
- */
-void
-FormatUtilsTestCase::TestHexCharToInt ()
-{
-  NS_TEST_ASSERT_MSG_EQ (HexCharToInt ('a'), 10, "HexCharToInt failed for lowercase hex");
-  NS_TEST_ASSERT_MSG_EQ (HexCharToInt ('F'), 15, "HexCharToInt failed for uppercase hex");
-  NS_TEST_ASSERT_MSG_EQ (HexCharToInt ('0'), 0, "HexCharToInt failed for digit 0");
-}
-
-/**
- * @brief Test HexStrToBytes function
- */
-void
-FormatUtilsTestCase::TestHexStrToBytes ()
-{
-  NS_TEST_ASSERT_MSG_EQ (HexStrToBytes ("0x0a010001"), (std::string ("\x0a\x01\x00\x01", 4)),
-                         "HexStrToBytes failed for valid input");
-
-  NS_TEST_ASSERT_MSG_EQ (HexStrToBytes ("ff00"), (std::string ("\xff\x00", 2)),
-                         "HexStrToBytes failed for short input");
-
-  NS_TEST_EXPECT_MSG_EQ (HexStrToBytes ("0x123"), "",
-                         "HexStrToBytes should fail for odd-length input");
-  NS_TEST_EXPECT_MSG_EQ (HexStrToBytes ("zz00"), "",
-                         "HexStrToBytes should fail for invalid characters");
-
-  NS_TEST_ASSERT_MSG_EQ (HexStrToBytes (""), "", "HexStrToBytes failed for empty input");
-}
-
-/**
- * @brief Test IpStrToBytes function
- */
-void
-FormatUtilsTestCase::TestIpStrToBytes ()
-{
-  NS_TEST_ASSERT_MSG_EQ (IpStrToBytes ("10.1.0.1"), (std::string ("\x0a\x01\x00\x01", 4)),
-                         "IpStrToBytes failed for valid IP address");
-  // Wider than the address, or an address that does not parse: zeros, no read
-  // past the 4 bytes
-  NS_TEST_ASSERT_MSG_EQ (IpStrToBytes ("10.1.0.1", 48),
-                         (std::string ("\x0a\x01\x00\x01\x00\x00", 6)),
-                         "IpStrToBytes failed for 48 bits");
-  NS_TEST_ASSERT_MSG_EQ (IpStrToBytes ("not an address", 32), (std::string (4, '\0')),
-                         "IpStrToBytes failed for a wrong address");
-}
-
-/**
- * @brief Test Uint32IpToHex function
- */
-void
-FormatUtilsTestCase::TestUint32IpToHex ()
-{
-  NS_TEST_ASSERT_MSG_EQ (Uint32IpToHex (167837697), "0x0a010001",
-                         "Uint32IpToHex failed for valid input");
-  NS_TEST_ASSERT_MSG_EQ (Uint32IpToHex (0), "0x00000000", "Uint32IpToHex failed for zero input");
-}
-
-/**
- * @brief Test IntToBytes function
- */
-void
-FormatUtilsTestCase::TestIntToBytes ()
-{
-  NS_TEST_ASSERT_MSG_EQ (IntToBytes ("123", 16), (std::string ("\x00\x7b", 2)), "IntToBytes failed for 16-bit width");
-  NS_TEST_ASSERT_MSG_EQ (IntToBytes ("255", 8), "\xff", "IntToBytes failed for 8-bit width");
-  // ParseParam() gives IntToBytes() the width in bits (it gave bytes: 1 byte for 16 bits)
-  std::string param = "123";
-  NS_TEST_ASSERT_MSG_EQ (ParseParam (param, 16), (std::string ("\x00\x7b", 2)),
-                         "ParseParam failed for 16-bit width");
-}
 
 /**
  * @brief GetP4SimDir returns the p4sim folder of this build, whatever P4SIM_DIR
